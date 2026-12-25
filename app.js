@@ -30,7 +30,6 @@
   var currentAbort = null;
   var lastUserText = null;
   var sending = false;
-  var lastRegenRow = null;
   var currentConvId = null;
   var memory = { facts: [] };
   var store = window.MiaStore || null;
@@ -301,9 +300,7 @@
       history = (conv.messages || []).slice();
       messagesEl.innerHTML = '';
       history.forEach(function (m) {
-        var row = addMessage(m.content, m.role === 'user' ? 'user' : 'bot');
-        addActions(row, m.content, { canRegen: m.role === 'assistant' });
-      });
+        var row = addMessage(m.content, m.role === 'user' ? 'user' : 'bot'); });
       lastUserText = null;
       for (var i = history.length - 1; i >= 0; i--) {
         if (history[i].role === 'user') { lastUserText = history[i].content; break; }
@@ -315,7 +312,7 @@
   function newConversation(skipSave) {
     currentConvId = newId('c'); convCreatedAt = nowIso();
     history = []; messagesEl.innerHTML = '';
-    lastUserText = null; lastRegenRow = null;
+    lastUserText = null;
     addMessage(welcomeText(), 'bot');
     if (!skipSave) saveConversation();
     refreshConvList();
@@ -364,43 +361,11 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
     return row;
   }
-  function addActions(row, rawText, opts) {
-    opts = opts || {};
-    if (!rawText) return;
-    if (opts.canRegen) lastRegenRow = row;
-    // Sem Copiar/Ouvir nas mensagens (pedido do utilizador): fica só Regenerar
-    // na resposta mais recente do LLM. Sem isso, nenhuma barra é criada.
-    if (!opts.canRegen) return;
-    var host = row.querySelector('.msg-main') || row;
-    var bar = document.createElement('div');
-    bar.className = 'msg-actions';
-    var regenBtn = document.createElement('button');
-    regenBtn.type = 'button'; regenBtn.textContent = 'Regenerar';
-    regenBtn.setAttribute('aria-label', 'Regenerar resposta');
-    regenBtn.addEventListener('click', function () { regenerate(row); });
-    bar.appendChild(regenBtn);
-    host.appendChild(bar);
-  }
   function showTyping() {
     var row = addMessage('…', 'bot');
     row.querySelector('.bubble').innerHTML = '<span>•</span><span>•</span><span>•</span>';
     row.querySelector('.bubble').classList.add('typing');
     return row;
-  }
-
-  function regenerate(row) {
-    if (sending || currentAbort || !lastUserText) return;
-    if (row !== lastRegenRow) return;
-    row.remove();
-    var typing = showTyping();
-    respond(lastUserText, { skipUserPush: true, isRegen: true, typingRow: typing, fromRegenRow: row });
-  }
-  function trimHistoryAfterLastUser(text) {
-    for (var i = history.length - 1; i >= 0; i--) {
-      if (history[i].role === 'user' && history[i].content === text) {
-        history.length = i + 1; return;
-      }
-    }
   }
 
   // ---------- Voz ----------
@@ -659,8 +624,7 @@
     if (!delayMs || delayMs <= 0) return;
     setTimeout(function () {
       var msg = (labelPrefix || 'Lembrete: ') + text;
-      var rr = addMessage(msg, 'bot'); addActions(rr, msg, {});
-      history.push({ role: 'assistant', content: msg });
+      var rr = addMessage(msg, 'bot'); history.push({ role: 'assistant', content: msg });
       saveConversation();
       speak(msg);
       notify('Mia', msg);
@@ -681,7 +645,6 @@
     var local = null;
     try { local = window.AssistantBrain ? window.AssistantBrain.responderLocal(text, ctx) : null; } catch (e) { local = null; }
     var reply = null;
-    var canRegen = false;
     var fromApi = false;
     var replyIsError = false;
     var streamedFull = '';
@@ -701,13 +664,12 @@
     // Async intents primeiro (moeda/tempo/tradução/dicionário) — não vão para o LLM
     var intent = null;
     try { intent = window.AssistantBrain ? window.AssistantBrain.detectAsyncIntent(text) : null; } catch (e) {}
-    if (intent && intent.type !== 'websearch' && !opts.isRegen) {
+    if (intent && intent.type !== 'websearch') {
       var asyncReply = null;
       try { asyncReply = await runAsyncIntent(intent, text); } catch (e) { asyncReply = null; }
       if (asyncReply) {
         typing.remove();
-        var arow = addMessage(asyncReply, 'bot'); addActions(arow, asyncReply, {});
-        history.push({ role: 'user', content: text });
+        var arow = addMessage(asyncReply, 'bot'); history.push({ role: 'user', content: text });
         history.push({ role: 'assistant', content: asyncReply });
         return finish(asyncReply);
       }
@@ -715,14 +677,14 @@
 
     var llmText = text;
     var webViaLlm = !!(intent && intent.type === 'websearch' && provReady());
-    if (webViaLlm && !opts.isRegen) {
+    if (webViaLlm) {
       var q = window.MiaProviders ? window.MiaProviders.webSearchQuery(intent.query) : intent.query;
       llmText = 'Pesquisa e responde de forma atual e factual, citando fontes quando possível, sobre: ' + q +
         '\n\nNota: não tens browsing garantido; se não souberes de algo atual, diz isso claramente em vez de inventar.';
       // NÃO reescrever `text`: o histórico guarda a pergunta original do utilizador.
     }
 
-    if (local && !opts.isRegen && !webViaLlm) {
+    if (local && !webViaLlm) {
       tasks = ctx.tasks; reminders = ctx.reminders; persist();
       if (ctx.memoryDirty) { memory = ctx.memory; saveMemory(); }
       else memory = ctx.memory;
@@ -738,8 +700,7 @@
       history.push({ role: 'user', content: text });
       history.push({ role: 'assistant', content: reply });
       typing.remove();
-      var lrow = addMessage(reply, 'bot'); addActions(lrow, reply, { canRegen: false });
-      return finish(reply);
+      var lrow = addMessage(reply, 'bot'); return finish(reply);
     }
 
     if (provReady()) {
@@ -747,13 +708,10 @@
       if (tokensExhaustedServerOrLocal()) {
         var limitMsg = 'Limite de tokens atingido. Para continuar a falar com a IA, compra tokens nas Configurações (⚙ → Uso da IA → Comprar tokens). Os comandos locais de texto continuam a funcionar.';
         typing.remove();
-        var xrow = addMessage(limitMsg, 'bot', { error: true });
-        addActions(xrow, limitMsg, {});
-        history.push({ role: 'user', content: opts.displayText || text });
+        var xrow = addMessage(limitMsg, 'bot', { error: true }); history.push({ role: 'user', content: opts.displayText || text });
         history.push({ role: 'assistant', content: limitMsg });
         return finish(limitMsg);
       }
-      if (opts.isRegen) trimHistoryAfterLastUser(opts.displayText || lastUserText || text);
       if (!opts.skipUserPush) history.push({ role: 'user', content: opts.displayText || text });
       var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
       currentAbort = controller;
@@ -771,21 +729,17 @@
             messagesEl.scrollTop = messagesEl.scrollHeight;
           }
         });
-        fromApi = true; canRegen = true;
+        fromApi = true;
       } catch (e) {
         if (e && e.aborted) {
           var partial = streamedFull || e.partial || '';
           if (partial.trim()) {
-            renderMd(bubbleEl, partial);
-            addActions(typing, partial, { canRegen: true });
-            messagesEl.scrollTop = messagesEl.scrollHeight;
+            renderMd(bubbleEl, partial); messagesEl.scrollTop = messagesEl.scrollHeight;
             history.push({ role: 'assistant', content: partial });
             lastUserText = text;
           } else {
             typing.remove();
-            var erow = addMessage('Resposta parada. Escreve outra vez ou tenta de novo.', 'bot', { error: true });
-            addActions(erow, '', {});
-            cleanupHistoryOnError();
+            var erow = addMessage('Resposta parada. Escreve outra vez ou tenta de novo.', 'bot', { error: true }); cleanupHistoryOnError();
             saveConversation();
           }
           setBusy(false); sending = false;
@@ -805,14 +759,10 @@
       }
       if (reply && fromApi) history.push({ role: 'assistant', content: reply });
       bubbleEl.classList.remove('streaming');
-      if (fromApi && reply && streamedFull) {
-        addActions(typing, reply, { canRegen: true });
-        messagesEl.scrollTop = messagesEl.scrollHeight;
+      if (fromApi && reply && streamedFull) { messagesEl.scrollTop = messagesEl.scrollHeight;
       } else {
         typing.remove();
-        var row = addMessage(reply, 'bot', replyIsError ? { error: true } : {});
-        addActions(row, reply, { canRegen: canRegen });
-      }
+        var row = addMessage(reply, 'bot', replyIsError ? { error: true } : {}); }
       return finish(reply);
     }
 
@@ -820,8 +770,7 @@
     if (intent && intent.type === 'websearch') {
       reply = 'A pesquisar "' + intent.query + '" no Google…';
       typing.remove();
-      var grow = addMessage(reply, 'bot'); addActions(grow, reply, {});
-      try { window.open('https://www.google.com/search?q=' + encodeURIComponent(intent.query), '_blank'); } catch (e) {}
+      var grow = addMessage(reply, 'bot'); try { window.open('https://www.google.com/search?q=' + encodeURIComponent(intent.query), '_blank'); } catch (e) {}
       history.push({ role: 'user', content: text });
       history.push({ role: 'assistant', content: reply });
       return finish(reply);
@@ -831,8 +780,7 @@
     history.push({ role: 'user', content: text });
     history.push({ role: 'assistant', content: reply });
     typing.remove();
-    var frow = addMessage(reply, 'bot'); addActions(frow, reply, {});
-    return finish(reply);
+    var frow = addMessage(reply, 'bot'); return finish(reply);
   }
 
   function send(text, opts) {
@@ -1284,7 +1232,7 @@
       if (h < 12 && pend.length) {
         var msg = 'Bom dia! Tens ' + pend.length + ' tarefa(s) pendente(s): ' +
           pend.slice(0, 3).map(function (t) { return t.text; }).join(', ') + '.';
-        setTimeout(function () { var r = addMessage(msg, 'bot'); addActions(r, msg, {}); }, 600);
+        setTimeout(function () { var r = addMessage(msg, 'bot'); }, 600);
       }
     } catch (e) {}
   }

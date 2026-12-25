@@ -370,9 +370,20 @@
   }
   function showTyping() {
     var row = addMessage('…', 'bot');
-    row.querySelector('.bubble').innerHTML = '<span>•</span><span>•</span><span>•</span>';
-    row.querySelector('.bubble').classList.add('typing');
+    var bubble = row.querySelector('.bubble');
+    bubble.innerHTML = '<span class="dot dot-1"></span><span class="dot dot-2"></span><span class="dot dot-3"></span>';
+    bubble.classList.add('typing');
+    bubble.setAttribute('aria-label', 'A Mia está a escrever');
     return row;
+  }
+  function hideTyping(typingRow) {
+    if (!typingRow) return;
+    var bubble = typingRow.querySelector('.bubble');
+    if (bubble) {
+      bubble.classList.remove('typing');
+      bubble.innerHTML = '';
+      bubble.removeAttribute('aria-label');
+    }
   }
 
   // ---------- Voz ----------
@@ -646,8 +657,10 @@
   async function respond(text, opts) {
     opts = opts || {};
     sending = true;
-    try { await sleep(180); } catch (e) {}
+    // Bolinhas a pular desde já (senão o sleep + token rápido apagam-nas
+    // antes de qualquer frame); saem quando o texto começa a chegar.
     var typing = opts.typingRow || showTyping();
+    try { await sleep(180); } catch (e) {}
     var ctx = {
       tasks: tasks, reminders: reminders, memory: memory,
       assistantName: settings.name, now: new Date(), locale: locale()
@@ -727,13 +740,13 @@
       currentAbort = controller;
       setBusy(true);
       var bubbleEl = typing.querySelector('.bubble');
-      bubbleEl.classList.remove('typing');
-      bubbleEl.classList.add('streaming');
+      var typingCleared = false;
       try {
         reply = await callApi(opts.callText || llmText, {
           signal: controller ? controller.signal : undefined,
           imageDataUrl: opts.imageDataUrl || null,
           onDelta: function (partial) {
+            if (!typingCleared) { typingCleared = true; hideTyping(typing); bubbleEl.classList.add('streaming'); }
             streamedFull = partial;
             renderMd(bubbleEl, partial);
             messagesEl.scrollTop = messagesEl.scrollHeight;

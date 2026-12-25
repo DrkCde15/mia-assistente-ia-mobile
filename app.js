@@ -490,6 +490,7 @@
         var activeScopes = [];
         if (permGranted('apps.open')) activeScopes.push('apps.open');
         if (permGranted('share.text')) activeScopes.push('share.text');
+        if (isNativeApp() && permGranted('calendar.read')) activeScopes.push('calendar.read');
         res = await window.MiaAuth.fetchAiChat(
           { messages: messages, temperature: 0.7, tools: { scopes: activeScopes } },
           opts.signal
@@ -1131,7 +1132,7 @@
   }
 
   // ---------- Permissões da IA (Fase 1: âmbitos + confirmação) ----------
-  var permissions = load('mia_permissions_v1', { aiActions: false, 'apps.open': false, 'share.text': false });
+  var permissions = load('mia_permissions_v1', { aiActions: false, 'apps.open': false, 'share.text': false, 'calendar.read': false });
   function savePermissions() { save('mia_permissions_v1', permissions); }
   function permGranted(scope) {
     return !!(permissions.aiActions && permissions[scope]);
@@ -1143,14 +1144,21 @@
       save('mia_tool_runs', runs.slice(-200));
     } catch (e) {}
   }
+  function isNativeApp() {
+    try { return !!(window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() !== 'web'); }
+    catch (e) { return false; }
+  }
   function syncPermControls() {
     if ($('cfgAiActions')) $('cfgAiActions').checked = !!permissions.aiActions;
     if ($('cfgPermAppsOpen')) $('cfgPermAppsOpen').checked = !!permissions['apps.open'];
     if ($('cfgPermShare')) $('cfgPermShare').checked = !!permissions['share.text'];
+    if ($('cfgPermCalendar')) $('cfgPermCalendar').checked = !!permissions['calendar.read'];
     var dis = !permissions.aiActions;
-    ['cfgPermAppsOpen', 'cfgPermShare'].forEach(function (id) {
+    ['cfgPermAppsOpen', 'cfgPermShare', 'cfgPermCalendar'].forEach(function (id) {
       var el = $(id); if (el) el.disabled = dis;
     });
+    var crow = $('cfgPermCalendarRow');
+    if (crow) crow.style.display = isNativeApp() ? '' : 'none';
   }
   // Cartão de confirmação no chat: a IA propõe, o utilizador decide.
   function confirmToolCard(opts) {
@@ -1190,7 +1198,31 @@
   }
 
   // Fase 2: executar a proposta da IA — sempre com cartão e veto por âmbito.
-  var TOOL_SCOPES = { open_url: 'apps.open', share_text: 'share.text' };
+  var TOOL_SCOPES = { open_url: 'apps.open', share_text: 'share.text', list_today_events: 'calendar.read' };
+  function capPlugin(name) {
+    try {
+      var reg = window.Capacitor && window.Capacitor.Plugins;
+      return reg ? reg[name] : null;
+    } catch (e) { return null; }
+  }
+  async function readTodayEvents() {
+    var cal = capPlugin('Calendar');
+    if (!cal) throw new Error('plugin de calendario indisponivel neste aparelho');
+    var perms = await cal.checkPermissions();
+    if (!perms || perms.readCalendar !== 'granted') {
+      perms = await cal.requestPermissions({ permissions: ['readCalendar'] });
+    }
+    if (!perms || perms.readCalendar !== 'granted') throw new Error('permissao de calendario negada');
+    var now = new Date();
+    var start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var end = start + 24 * 3600 * 1000;
+    var res = await cal.findEvents({ startDate: start, endDate: end });
+    var events = ((res && res.events) || []).slice(0, 20).map(function (ev) {
+      var when = ev.isAllDay ? 'todo o dia' : new Date(ev.startDate).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+      return (ev.title || '(sem titulo)') + ' — ' + when + (ev.location ? ' @ ' + ev.location : '');
+    });
+    return events.length ? ('Hoje tens ' + events.length + ' evento(s): ' + events.join('; ')) : 'Não tens eventos para hoje.';
+  }
   function handleProposedTool(call) {
     if (!call || !call.name) return;
     var scope = TOOL_SCOPES[call.name] || '';
@@ -1207,6 +1239,12 @@
       detail = args.label ? (String(args.label) + ' — ' + url) : url;
       confirmLabel = 'Abrir';
       run = function () { try { window.open(url, '_blank'); } catch (e) {} return 'aberto'; };
+    } else if (call.name === 'list_today_events') {
+      if (!isNativeApp()) { auditToolRun(call.name, scope, 'not-native', ''); return; }
+      title = 'A Mia quer ler o calendário de hoje:';
+      detail = 'Só os teus eventos de hoje (títulos, horas e local). Nada sai daqui sem confirmares.';
+      confirmLabel = 'Ler calendário';
+      run = function () { return readTodayEvents(); };
     } else if (call.name === 'share_text') {
       var text = String(args.text || '');
       if (!text) { auditToolRun(call.name, scope, 'invalid', ''); return; }
@@ -1223,10 +1261,17 @@
     }
     confirmToolCard({ title: title, detail: detail, confirmLabel: confirmLabel }).then(function (ok) {
       auditToolRun(call.name, scope, ok ? 'confirmed' : 'cancelled', detail);
-      if (ok) {
-        var result = run();
-        addMessage(result === 'aberto' ? 'Feito — aberto.' : result, 'bot');
-      }
+      if (!ok) return;
+      Promise.resolve()
+        .then(function () { return run(); })
+        .then(function (result) {
+          auditToolRun(call.name, scope, 'done', String(result || '').slice(0, 160));
+          addMessage(result === 'aberto' ? 'Feito — aberto.' : String(result || 'Feito.'), 'bot');
+        })
+        .catch(function (err) {
+          auditToolRun(call.name, scope, 'failed', String(err && err.message ? err.message : err));
+          addMessage('Não consegui fazer isso (' + (err && err.message ? err.message : err) + ').', 'bot');
+        });
     });
   }
 
@@ -1304,6 +1349,7 @@
     permissions.aiActions = !!($('cfgAiActions') && $('cfgAiActions').checked);
     permissions['apps.open'] = !!(permissions.aiActions && $('cfgPermAppsOpen') && $('cfgPermAppsOpen').checked);
     permissions['share.text'] = !!(permissions.aiActions && $('cfgPermShare') && $('cfgPermShare').checked);
+    permissions['calendar.read'] = !!(permissions.aiActions && $('cfgPermCalendar') && $('cfgPermCalendar').checked);
     savePermissions();
     persist();
     if (settings.notify && 'Notification' in window) {

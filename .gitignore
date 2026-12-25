@@ -4,3 +4,10 @@ server/data/
 .env
 .env.*
 !.env.example
+node_modules/
+android/app/build/
+android/.gradle/
+android/app/src/main/assets/public/
+android/local.properties
+*.keystore
+keystore.properties

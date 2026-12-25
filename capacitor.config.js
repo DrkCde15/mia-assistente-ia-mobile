@@ -4,12 +4,12 @@
 //   npx cap add android
 //   npx cap sync
 //   npx cap open android   -> Run no telemóvel/emulador
-// A UI web atual (index.html...) é reutilizada tal como está (webDir = raiz).
+// A UI web vive em www/ (copia enxuta da PWA, sem server/ nem docs/).
 /** @type {import('@capacitor/cli').CapacitorConfig} */
 const config = {
   appId: 'pt.mia.assistente',
   appName: 'Mia',
-  webDir: '.',
+  webDir: 'www',
   server: { androidScheme: 'https' },
   plugins: {},
 };

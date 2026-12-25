@@ -77,6 +77,11 @@ const TOOL_CATALOG = {
       },
       required: ['text']
     }
+  },
+  list_today_events: {
+    scope: 'calendar.read',
+    description: 'Ler os eventos de HOJE do calendário do utilizador (só títulos, horas e local) na app Android. Requer confirmação.',
+    parameters: { type: 'object', properties: {}, required: [] }
   }
 };
 function toolsForScopes(scopes) {

@@ -134,20 +134,19 @@
   function openAuth() {
     renderProfile();
     renderManage();
-    var needServerLogin = usingServer() && session && !hasServerSessionNow();
-    setFormVisible(!session || needServerLogin);
+    // Com perfil (qualquer tipo), o painel é só a gestão da conta: nada de
+    // formulário de entrada por cima. Sem perfil, mostra Entrar/Criar conta.
+    setFormVisible(!session);
     var hint = $('serverLoginHint');
-    if (hint) hint.hidden = !needServerLogin;
+    if (hint) hint.hidden = true;
     setAuthMode(account && !usingServer() ? 'login' : 'register');
-    if (session && !needServerLogin) {
+    if (session) {
       var t = $('authTitle'); if (t) t.textContent = 'A tua conta';
-    } else if (needServerLogin) {
-      var t2 = $('authTitle'); if (t2) t2.textContent = 'Entrar no servidor';
     }
     authError('');
     var panel = $('authPanel');
     if (panel) panel.hidden = false;
-    var first = session && !needServerLogin ? $('logoutBtn') : ($('authEmail') || $('authSubmit'));
+    var first = session ? $('logoutBtn') : ($('authEmail') || $('authSubmit'));
     if (first) { try { first.focus({ preventScroll: true }); } catch (e) {} }
   }
 

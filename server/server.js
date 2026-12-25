@@ -23,6 +23,7 @@ const auth = require('./auth');
 const harden = require('./harden');
 const aiProxy = require('./ai-proxy');
 const { sendMail, mailConfigured } = require('./mailer');
+const observability = require('./observability');
 const { logger, metrics } = require('./logger');
 
 const CFG = harden.resolveConfig();
@@ -523,12 +524,16 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
     if (route === 'GET /healthz') {
-      let disk = null;
-      try { disk = Math.round((fs.statSync(store.DB_PATH).size || 0) / 1024); } catch (e) {}
+      let dbSizeKb = null;
+      try { dbSizeKb = Math.round((fs.statSync(store.DB_PATH).size || 0) / 1024); } catch (e) {}
+      const disk = observability.diskUsage(store.DB_PATH);
+      const diskCheck = await observability.diskAlertCheck(store.DB_PATH);
       return sendJson(req, res, 200, {
         ok: true, service: 'mia-server', google: !!GOOGLE_CLIENT_ID, ai: aiProxy.aiConfigured(),
+        mail: mailConfigured(),
         schemaVersion: store.SCHEMA_VERSION, production: CFG.production,
-        dbSizeKb: disk, metrics: metrics.snapshot()
+        dbSizeKb, disk, diskAlerting: diskCheck.alerting,
+        metrics: metrics.snapshot()
       });
     }
     if (route === 'GET /me') return handleMe(req, res);

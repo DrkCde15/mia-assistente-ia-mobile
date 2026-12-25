@@ -163,9 +163,9 @@
     </div>
   </div>
 
-  <script>// Dev local (PWA na porta 8000): API na mesma máquina, porta 8080.
+  <script>// Dev local: API na mesma máquina, porta 8080 (app nas portas 8000/8765).
 // Em produção, servir a app e a API na mesma origem ou definir window.MIA_SERVER_URL no hosting.
-  if (location.port === '8000') window.MIA_SERVER_URL = location.protocol + '//' + location.hostname + ':8080';</script>
+  if (location.port === '8000' || location.port === '8765') window.MIA_SERVER_URL = location.protocol + '//' + location.hostname + ':8080';</script>
   <script src="markdown.js"></script>
   <script src="brain.js"></script>
   <script src="storage.js"></script>

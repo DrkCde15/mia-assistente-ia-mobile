@@ -549,9 +549,12 @@
   }
 
   function fallbackReply() {
+    var needsLogin = useServerProxy() && !(window.MiaAuth && window.MiaAuth.getSession && window.MiaAuth.getSession());
+    var tail = needsLogin
+      ? 'Para perguntas livres, entra na tua conta (toca no perfil no topo da barra lateral) — com sessão, a IA responde. Os comandos locais acima funcionam sempre.'
+      : 'Para perguntas livres, tempo e moeda, é preciso a ligação à IA estar ativa (é configurada por quem partilha a app). Os comandos locais acima funcionam sempre.';
     return 'Ainda não consigo responder a isso só com comandos locais. Experimenta:\n' +
-      '• "Que horas são?"  • "Calcula 25 x 4"  • "Converte 5 km em milhas"\n• "Adiciona tarefa comprar leite"\n• "Conta-me uma piada"\n\n' +
-      'Para perguntas livres, tempo e moeda, é preciso a ligação à IA estar ativa (é configurada por quem partilha a app). Os comandos locais acima funcionam sempre.';
+      '• "Que horas são?"  • "Calcula 25 x 4"  • "Converte 5 km em milhas"\n• "Adiciona tarefa comprar leite"\n• "Conta-me uma piada"\n\n' + tail;
   }
 
   // ---------- Serviços externos (async intents) ----------

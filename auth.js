@@ -327,7 +327,20 @@
       if (usingServer()) {
         if (authMode === 'register') {
           if (!name) { authError('Escreve o teu nome.'); if (nameEl) nameEl.focus(); return; }
-          serverAuth('/auth/register', { name: name, email: email, password: pw });
+          // Se a conta já existir no servidor, entra directamente com a
+          // mesma senha em vez de obrigar a trocar de modo à mão.
+          httpJson('/auth/register', { name: name, email: email, password: pw }).then(function (data) {
+            applyServerSession(data);
+            finishLogin();
+          }).catch(function (err) {
+            var msg = String(err && err.message ? err.message : err);
+            if (/já existe/i.test(msg)) {
+              httpJson('/auth/login', { email: email, password: pw }).then(function (data) {
+                applyServerSession(data);
+                finishLogin();
+              }).catch(function (e2) { authError(String(e2 && e2.message ? e2.message : e2)); });
+            } else authError(msg);
+          });
         } else {
           serverAuth('/auth/login', { email: email, password: pw });
         }

@@ -189,6 +189,7 @@
       <p class="hint" id="authModeLine"><button type="button" id="authSwitch" class="auth-switch">Ainda não tens conta? Criar conta</button></p>
       <section id="accountManage" class="account-manage" hidden aria-label="Gerir conta">
         <form id="profileForm" class="account-group" novalidate>
+          <button type="submit" id="saveProfileBtn" class="primary btn-save">Salvar</button>
           <h3 class="account-group-title">Perfil</h3>
           <label>Nome <input id="profileNameInput" type="text" autocomplete="name"></label>
           <div class="photo-row">
@@ -200,18 +201,12 @@
               <p class="hint" id="photoHint">Com conta Google, a foto vem do email automaticamente.</p>
             </div>
           </div>
-          <button type="submit" class="secondary btn-small">Guardar perfil</button>
-        </form>
-        <p class="hint account-group" id="emailVerifyLine" hidden>Email ainda não confirmado. <button type="button" id="resendVerifyBtn" class="auth-switch">Reenviar confirmação</button></p>
-        <div class="account-group">
-          <h3 class="account-group-title">Senha</h3>
-          <form id="passwordForm" novalidate>
-            <label>Senha atual <input id="currentPassword" type="password" autocomplete="current-password"></label>
-            <label style="margin-top:10px;">Nova senha <input id="newPassword" type="password" autocomplete="new-password" placeholder="mín. 6 caracteres"></label>
-            <button type="submit" class="secondary btn-small" style="margin-top:10px;">Mudar senha</button>
-          </form>
+          <h3 class="account-group-title" style="margin-top:6px;">Senha</h3>
+          <label>Senha atual <input id="currentPassword" type="password" autocomplete="current-password"></label>
+          <label>Nova senha <input id="newPassword" type="password" autocomplete="new-password" placeholder="mín. 6 caracteres (opcional)"></label>
           <p class="hint" id="forgotLine"><button type="button" id="forgotBtn" class="auth-switch">Esqueci a senha</button></p>
-        </div>
+          <p class="hint email-verify-line" id="emailVerifyLine" hidden>Email ainda não confirmado. <button type="button" id="resendVerifyBtn" class="auth-switch">Reenviar confirmação</button></p>
+        </form>
         <div class="account-group account-actions">
           <h3 class="account-group-title">Sessões e conta</h3>
           <button type="button" id="revokeSessionsBtn" class="secondary btn-small">Terminar sessões noutros aparelhos</button>

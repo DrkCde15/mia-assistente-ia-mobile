@@ -388,26 +388,52 @@
       e.preventDefault();
       var name = String(($('profileNameInput') && $('profileNameInput').value) || '').trim();
       var picture = pendingPicture !== null ? pendingPicture : ((session && session.picture) || '');
+      var curPw = String(($('currentPassword') && $('currentPassword').value) || '');
+      var newPw = String(($('newPassword') && $('newPassword').value) || '');
       if (!name) { authError('Escreve o teu nome.'); return; }
-      if (usingServer()) {
-        authedJson('/me', { name: name, picture: picture }, 'PATCH').then(function (data) {
-          if (data && data.user) {
-            session.name = data.user.name; session.picture = data.user.picture;
-            save('mia_session', session);
-          }
+      if (newPw && newPw.length < 6) { authError('A nova senha precisa de pelo menos 6 caracteres.'); return; }
+      var saveProfile = function () {
+        if (usingServer()) {
+          return authedJson('/me', { name: name, picture: picture }, 'PATCH').then(function (data) {
+            if (data && data.user) {
+              session.name = data.user.name; session.picture = data.user.picture;
+              save('mia_session', session);
+            }
+            pendingPicture = null;
+            renderProfile();
+          });
+        }
+        if (account) {
+          account.name = name; account.picture = picture;
+          pendingPicture = null;
+          save('mia_account', account);
+          if (session) { session.name = name; session.picture = picture; save('mia_session', session); }
           renderProfile();
-          authError('');
-          var host = window.MiaApp;
-          if (host && host.addMessage) host.addMessage('Perfil guardado.', 'bot');
-        }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
-      } else if (account) {
-        account.name = name; account.picture = picture;
-        pendingPicture = null;
-        save('mia_account', account);
-        if (session) { session.name = name; session.picture = picture; save('mia_session', session); }
-        renderProfile();
+        }
+        return Promise.resolve();
+      };
+      var changePassword = function () {
+        if (!newPw) return Promise.resolve();
+        if (usingServer()) {
+          return authedJson('/me/password', { currentPassword: curPw, newPassword: newPw }).then(function (data) {
+            applyServerSession(data);
+          });
+        }
+        if (account) {
+          if (account.passHash !== hashPassword(curPw)) throw new Error('Senha atual incorreta.');
+          account.passHash = hashPassword(newPw);
+          save('mia_account', account);
+        }
+        return Promise.resolve();
+      };
+      saveProfile().then(changePassword).then(function () {
         authError('');
-      }
+        var curEl = $('currentPassword'), newEl = $('newPassword');
+        if (curEl) curEl.value = '';
+        if (newEl) newEl.value = '';
+        var host = window.MiaApp;
+        if (host && host.addMessage) host.addMessage(newPw ? 'Alterações guardadas e senha mudada.' : 'Alterações guardadas.', 'bot');
+      }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
     });
     var resendBtn = $('resendVerifyBtn');
     if (resendBtn) resendBtn.addEventListener('click', function () {
@@ -428,26 +454,7 @@
         authError('Se existir uma conta com esse email, enviámos as instruções de reposição.');
       }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
     });
-    var passwordForm = $('passwordForm');
-    if (passwordForm) passwordForm.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var cur = String(($('currentPassword') && $('currentPassword').value) || '');
-      var nxt = String(($('newPassword') && $('newPassword').value) || '');
-      if (nxt.length < 6) { authError('A nova senha precisa de pelo menos 6 caracteres.'); return; }
-      if (usingServer()) {
-        authedJson('/me/password', { currentPassword: cur, newPassword: nxt }).then(function (data) {
-          applyServerSession(data);
-          authError('');
-          var host = window.MiaApp;
-          if (host && host.addMessage) host.addMessage('Senha mudada. As outras sessões foram terminadas.', 'bot');
-        }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
-      } else if (account) {
-        if (account.passHash !== hashPassword(cur)) { authError('Senha atual incorreta.'); return; }
-        account.passHash = hashPassword(nxt);
-        save('mia_account', account);
-        authError('');
-      }
-    });
+    // (Mudar senha faz-se no mesmo Salvar: preencher Nova senha + Salvar.)
     var revokeBtn = $('revokeSessionsBtn');
     if (revokeBtn) revokeBtn.addEventListener('click', function () {
       if (!usingServer()) { authError('Sem servidor não há sessões remotas para terminar.'); return; }

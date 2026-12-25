@@ -468,6 +468,8 @@ body {
 }
 .account-actions { gap: 8px; }
 .btn-small { min-height: 40px; padding: 7px 14px; font-size: 14px; align-self: flex-start; }
+.btn-save { align-self: stretch; min-height: 48px; font-size: 15px; }
+.email-verify-line { margin: 0; }
 .photo-row { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .photo-preview {
   width: 56px; height: 56px; flex: none; border-radius: 50%; object-fit: cover;

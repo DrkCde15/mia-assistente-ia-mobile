@@ -51,6 +51,49 @@ function usageFromData(data) {
 /* Chama o provedor. Devolve {status, contentType, bodyStream, collectUsage}
    onde collectUsage() resolve quando o stream termina com o usage visto.
    onDeltaText (opcional) recebe o texto acumulado (para estimativa final). */
+/* Catálogo de tools anunciáveis (Fase 2). Só entram aqui tools executáveis
+   NO CLIENTE com confirmação; o servidor nunca as executa. */
+const TOOL_CATALOG = {
+  open_url: {
+    scope: 'apps.open',
+    description: 'Abrir um URL/app externo (YouTube, Maps, pesquisa). Requer confirmação do utilizador.',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'URL https completa' },
+        label: { type: 'string', description: 'Texto curto do que abrir' }
+      },
+      required: ['url']
+    }
+  },
+  share_text: {
+    scope: 'share.text',
+    description: 'Partilhar um texto curto pela folha de partilha do sistema. Requer confirmação.',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Texto a partilhar' },
+        title: { type: 'string', description: 'Título opcional da partilha' }
+      },
+      required: ['text']
+    }
+  }
+};
+function toolsForScopes(scopes) {
+  const wanted = new Set(Array.isArray(scopes) ? scopes.filter((s) => typeof s === 'string') : []);
+  return Object.keys(TOOL_CATALOG).filter((name) => wanted.has(TOOL_CATALOG[name].scope));
+}
+function openAiToolsForScopes(scopes) {
+  return toolsForScopes(scopes).map((name) => ({
+    type: 'function',
+    function: {
+      name,
+      description: TOOL_CATALOG[name].description,
+      parameters: TOOL_CATALOG[name].parameters
+    }
+  }));
+}
+
 async function callUpstream(body, signal) {
   const cfg = aiConfig();
   const headers = { 'Content-Type': 'application/json' };
@@ -62,6 +105,11 @@ async function callUpstream(body, signal) {
     stream_options: { include_usage: true },
     messages: body.messages
   };
+  const toolDefs = body.tools && body.tools.length ? body.tools : null;
+  if (toolDefs) {
+    payload.tools = toolDefs;
+    payload.tool_choice = 'auto';
+  }
   const res = await fetch(cfg.endpoint, {
     method: 'POST',
     headers,
@@ -71,4 +119,7 @@ async function callUpstream(body, signal) {
   return res;
 }
 
-module.exports = { aiConfig, aiConfigured, estimateTokens, estimateMessagesTokens, usageFromData, callUpstream };
+module.exports = {
+  aiConfig, aiConfigured, estimateTokens, estimateMessagesTokens, usageFromData, callUpstream,
+  TOOL_CATALOG, toolsForScopes, openAiToolsForScopes
+};

@@ -486,8 +486,12 @@
     try {
       if (useServerProxy() && window.MiaAuth.fetchAiChat) {
         // Proxy do servidor: sem endpoint/chave no cliente; o servidor conta.
+        // Fase 2: declara só os âmbitos ACTIVOS (nunca dados pessoais).
+        var activeScopes = [];
+        if (permGranted('apps.open')) activeScopes.push('apps.open');
+        if (permGranted('share.text')) activeScopes.push('share.text');
         res = await window.MiaAuth.fetchAiChat(
-          { messages: messages, temperature: 0.7 },
+          { messages: messages, temperature: 0.7, tools: { scopes: activeScopes } },
           opts.signal
         );
         if (res.status === 402) {
@@ -524,7 +528,7 @@
     }
     var reader = res.body.getReader();
     var decoder = new TextDecoder();
-    var buffer = '', full = '', lastFlush = 0, streamUsage = null;
+    var buffer = '', full = '', lastFlush = 0, streamUsage = null, sawToolCall = false;
     try {
       for (;;) {
         var chunk = await reader.read();
@@ -539,6 +543,12 @@
           if (payload === '[DONE]') continue;
           try {
             var json = JSON.parse(payload);
+            // Fase 2: evento do servidor com tool calls propostas pela IA.
+            if (json && Array.isArray(json.miaToolCalls)) {
+              sawToolCall = true;
+              json.miaToolCalls.forEach(function (call) { handleProposedTool(call); });
+              continue;
+            }
             if (!streamUsage && window.MiaProviders && window.MiaProviders.usageFromResponse) {
               streamUsage = window.MiaProviders.usageFromResponse(json);
             }
@@ -561,7 +571,12 @@
       try { if (reader.releaseLock) reader.releaseLock(); } catch (e) {}
     }
     recordTokenUsage(streamUsage, inputEstimate, estimateTextTokens(full));
-    if (!full) throw new Error('resposta vazia');
+    if (!full) {
+      // Fase 2: resposta só com tool call (sem texto) é válida — a acção é
+      // a resposta; o cartão já foi mostrado pelo evento miaToolCalls.
+      if (sawToolCall) return '';
+      throw new Error('resposta vazia');
+    }
     onDelta(full);
     return full;
   }
@@ -798,6 +813,10 @@
       if (reply && fromApi) history.push({ role: 'assistant', content: reply });
       bubbleEl.classList.remove('streaming');
       if (fromApi && reply && streamedFull) { messagesEl.scrollTop = messagesEl.scrollHeight;
+      } else if (fromApi && reply === '') {
+        // Só tool call (sem texto): a acção/cartão já foi tratado; não
+        // deixar bolha vazia nem mensagem de erro por baixo.
+        typing.remove();
       } else {
         typing.remove();
         var row = addMessage(reply, 'bot', replyIsError ? { error: true } : {}); }
@@ -1167,6 +1186,47 @@
       messagesEl.appendChild(row);
       messagesEl.scrollTop = messagesEl.scrollHeight;
       try { yes.focus({ preventScroll: true }); } catch (e) {}
+    });
+  }
+
+  // Fase 2: executar a proposta da IA — sempre com cartão e veto por âmbito.
+  var TOOL_SCOPES = { open_url: 'apps.open', share_text: 'share.text' };
+  function handleProposedTool(call) {
+    if (!call || !call.name) return;
+    var scope = TOOL_SCOPES[call.name] || '';
+    var args = call.arguments || {};
+    if (!scope || !permGranted(scope)) {
+      auditToolRun(call.name, scope || 'unknown', 'denied-scope', JSON.stringify(args).slice(0, 160));
+      return;
+    }
+    var title, detail, confirmLabel, run;
+    if (call.name === 'open_url') {
+      var url = String(args.url || '');
+      if (!/^https:\/\//i.test(url)) { auditToolRun(call.name, scope, 'invalid', url); return; }
+      title = 'A Mia quer abrir isto:';
+      detail = args.label ? (String(args.label) + ' — ' + url) : url;
+      confirmLabel = 'Abrir';
+      run = function () { try { window.open(url, '_blank'); } catch (e) {} return 'aberto'; };
+    } else if (call.name === 'share_text') {
+      var text = String(args.text || '');
+      if (!text) { auditToolRun(call.name, scope, 'invalid', ''); return; }
+      title = 'A Mia quer partilhar isto:';
+      detail = text;
+      confirmLabel = 'Partilhar';
+      run = function () {
+        if (navigator.share) { navigator.share({ title: args.title || 'Mia', text: text }).catch(function () {}); return 'partilha aberta'; }
+        return 'partilha indisponivel neste aparelho';
+      };
+    } else {
+      auditToolRun(call.name, scope, 'unknown-tool', '');
+      return;
+    }
+    confirmToolCard({ title: title, detail: detail, confirmLabel: confirmLabel }).then(function (ok) {
+      auditToolRun(call.name, scope, ok ? 'confirmed' : 'cancelled', detail);
+      if (ok) {
+        var result = run();
+        addMessage(result === 'aberto' ? 'Feito — aberto.' : result, 'bot');
+      }
     });
   }
 

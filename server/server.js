@@ -411,16 +411,35 @@ async function handleAiChat(req, res, body) {
   }
   const messages = Array.isArray(body.messages) ? body.messages : null;
   if (!messages || !messages.length) return sendJson(req, res, 400, { error: 'messages em falta.' });
+  // Fase 2: annuncia as tools activas no system prompt (senao o modelo
+  // responde "nao consigo abrir sites" mesmo com tools declaradas).
+  const announcedNames = aiProxy.toolsForScopes(body.tools && body.tools.scopes);
+  if (announcedNames.length) {
+    const hint = '\n\nTens ferramentas disponíveis NESTE aparelho, que o utilizador já autorizou: ' +
+      announcedNames.map((n) => {
+        const def = aiProxy.TOOL_CATALOG[n];
+        return n + ' (' + def.description + ')';
+      }).join('; ') +
+      '. Quando o utilizador pede para abrir um site/app ou partilhar algo, USA a função correspondente em vez de dizeres que não consegues. Não inventes outras ferramentas.';
+    if (messages[0] && messages[0].role === 'system' && typeof messages[0].content === 'string') {
+      messages[0] = Object.assign({}, messages[0], { content: messages[0].content + hint });
+    } else {
+      messages.unshift({ role: 'system', content: hint.trim() });
+    }
+  }
   const inputEstimate = aiProxy.estimateMessagesTokens(messages);
 
   const ac = new AbortController();
   const onAbort = () => { try { ac.abort(); } catch (e) {} };
   req.on('close', onAbort);
 
+  // Fase 2: o cliente declara os âmbitos activos; só essas tools são anunciadas.
+  const announcedTools = aiProxy.openAiToolsForScopes(body.tools && body.tools.scopes);
+
   let upstream;
   try {
     upstream = await aiProxy.callUpstream(
-      { messages, temperature: body.temperature },
+      { messages, temperature: body.temperature, tools: announcedTools.length ? announcedTools : null },
       ac.signal
     );
   } catch (e) {
@@ -464,6 +483,7 @@ async function handleAiChat(req, res, body) {
   });
   let seenUsage = null;
   let fullText = '';
+  let streamToolCalls = []; // tool calls montados dos deltas (Fase 2)
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -484,8 +504,20 @@ async function handleAiChat(req, res, body) {
         try {
           const json = JSON.parse(payload);
           if (!seenUsage) seenUsage = aiProxy.usageFromData(json);
-          const delta = json && json.choices && json.choices[0] && json.choices[0].delta && json.choices[0].delta.content;
+          const ch = json && json.choices && json.choices[0];
+          const delta = ch && ch.delta && ch.delta.content;
           if (typeof delta === 'string') fullText += delta;
+          // Fase 2: montar tool calls dos deltas (sem os repassar como texto)
+          const tcs = (ch && ch.delta && ch.delta.tool_calls) || [];
+          tcs.forEach((tc) => {
+            const i = (typeof tc.index === 'number') ? tc.index : streamToolCalls.length;
+            if (!streamToolCalls[i]) streamToolCalls[i] = { id: tc.id || '', name: '', args: '' };
+            if (tc.id) streamToolCalls[i].id = tc.id;
+            if (tc.function) {
+              if (tc.function.name) streamToolCalls[i].name += tc.function.name;
+              if (typeof tc.function.arguments === 'string') streamToolCalls[i].args += tc.function.arguments;
+            }
+          });
         } catch (e) {}
       }
     }
@@ -504,6 +536,19 @@ async function handleAiChat(req, res, body) {
   );
   if (updated.tokens_used >= effectiveLimit(updated) && !updated.exhausted_at) store.users.setExhaustedAt(user.id, Date.now());
   store.audit.log(user.id, 'ai-proxy', 'ai.request', 'model=' + aiProxy.aiConfig().model + ' total=' + total + (seenUsage ? '' : ' (estimado)'), clientIp(req));
+  // Fase 2: se o provedor propôs tool calls, entrega-os ao cliente como
+  // evento próprio (o cliente confirma e executa; o servidor nunca executa).
+  try {
+    const calls = streamToolCalls.filter((c) => c && c.name).map((c) => {
+      let args = {};
+      try { args = JSON.parse(c.args || '{}'); } catch (e) { args = {}; }
+      return { id: c.id, name: c.name, arguments: args };
+    });
+    if (calls.length) {
+      res.write('data: ' + JSON.stringify({ miaToolCalls: calls }) + '\n\n');
+      calls.forEach((c) => store.audit.log(user.id, 'ai-proxy', 'ai.tool.proposed', c.name, clientIp(req)));
+    }
+  } catch (e) {}
   try { res.end(); } catch (e) {}
 }
 

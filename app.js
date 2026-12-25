@@ -235,7 +235,7 @@
         return String(messages[i].content).replace(/\s+/g, ' ').slice(0, 48);
       }
     }
-    return 'Nova conversa';
+    return 'Sem título';
   }
   function saveConversation() {
     if (!store || !currentConvId) return Promise.resolve();

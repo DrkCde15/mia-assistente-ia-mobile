@@ -155,11 +155,12 @@ body {
   position: relative; z-index: 3;
 }
 .avatar {
-  width: 42px; height: 42px; border-radius: 13px; flex: none;
+  width: 42px; height: 42px; border-radius: 13px; flex: none; overflow: hidden;
   display: grid; place-items: center;
   font-size: 19px; font-weight: 700; color: #fff; background: var(--ink);
   letter-spacing: .01em;
 }
+.avatar img.brand-mark { width: 100%; height: 100%; object-fit: cover; display: block; }
 .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .who strong { font-size: 16.5px; font-weight: 650; letter-spacing: -.01em; }
 .status-line { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); min-width: 0; }

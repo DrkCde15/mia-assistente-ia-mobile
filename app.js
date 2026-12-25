@@ -179,7 +179,11 @@
   }
   function applyName() {
     $('assistantNameLabel').textContent = settings.name || 'Mia';
-    $('avatarLetter').textContent = (settings.name || 'M').charAt(0).toUpperCase();
+    // Logo é imagem (icon-192.png); a letra só volta se a imagem faltar (onerror no HTML).
+    var avEl = $('avatarLetter');
+    if (avEl && !avEl.querySelector('img.brand-mark')) {
+      avEl.textContent = (settings.name || 'M').charAt(0).toUpperCase();
+    }
   }
   function setStatus(text) {
     statusEl.textContent = text || '';

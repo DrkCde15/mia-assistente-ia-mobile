@@ -1,6 +1,6 @@
 {
-  "name": "Mia — Assistente de IA",
-  "short_name": "Mia",
+  "name": "Mia — Assistente de IA Mobile",
+  "short_name": "Mia Mobile",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",

@@ -1,4 +1,4 @@
-# Mia — Assistente de IA pessoal
+# Mia — Assistente de IA Mobile
 
 PWA de conversa (texto e voz) em português, com conta, histórico de conversas,
 memória local e um servidor próprio (Node + SQLite, zero dependências npm) que guarda utilizadores, sessões, uso/compras de tokens e faz proxy da IA — a chave do provedor nunca vive no cliente quando há servidor.

@@ -128,18 +128,26 @@
       }).catch(function () {});
     }
   }
+  function hasServerSessionNow() {
+    return !!(serverSession && (serverSession.accessToken || serverSession.refreshToken));
+  }
   function openAuth() {
     renderProfile();
     renderManage();
-    setFormVisible(!session);
+    var needServerLogin = usingServer() && session && !hasServerSessionNow();
+    setFormVisible(!session || needServerLogin);
+    var hint = $('serverLoginHint');
+    if (hint) hint.hidden = !needServerLogin;
     setAuthMode(account && !usingServer() ? 'login' : 'register');
-    if (session) {
+    if (session && !needServerLogin) {
       var t = $('authTitle'); if (t) t.textContent = 'A tua conta';
+    } else if (needServerLogin) {
+      var t2 = $('authTitle'); if (t2) t2.textContent = 'Entrar no servidor';
     }
     authError('');
     var panel = $('authPanel');
     if (panel) panel.hidden = false;
-    var first = session ? $('logoutBtn') : ($('authEmail') || $('authSubmit'));
+    var first = session && !needServerLogin ? $('logoutBtn') : ($('authEmail') || $('authSubmit'));
     if (first) { try { first.focus({ preventScroll: true }); } catch (e) {} }
   }
 

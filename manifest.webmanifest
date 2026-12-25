@@ -1,0 +1,30 @@
+{
+  "name": "Mia — Assistente de IA",
+  "short_name": "Mia",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#101828",
+  "theme_color": "#ffffff",
+  "lang": "pt-PT",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": {
+      "title": "shared_title",
+      "text": "shared_text",
+      "url": "shared_url"
+    }
+  },
+  "shortcuts": [
+    {
+      "name": "Perguntar à Mia",
+      "short_name": "Perguntar",
+      "url": "./?shared_text=Pergunta+r%C3%A1pida%3A+"
+    }
+  ]
+}

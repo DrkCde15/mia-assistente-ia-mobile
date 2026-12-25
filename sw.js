@@ -1,4 +1,4 @@
-var CACHE = 'mia-v39';
+var CACHE = 'mia-v40';
 var FILES = ['./', 'index.html', 'style.css', 'app.js', 'auth.js', 'brain.js', 'markdown.js', 'storage.js', 'providers.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }));
@@ -15,6 +15,18 @@ self.addEventListener('activate', function (e) {
 });
 self.addEventListener('fetch', function (e) {
   if (e.request.method !== 'GET') return;
+  var path = new URL(e.request.url).pathname;
+  var isDocument = e.request.mode === 'navigate' || path === '/' || path.endsWith('index.html');
+  if (isDocument) {
+    // HTML sempre fresco: sem isto, uma correccao publicada fica presa no
+    // cache antigo ate o navegador decidir actualizar o SW por si.
+    e.respondWith(fetch(e.request).then(function (res) {
+      var copy = res.clone();
+      caches.open(CACHE).then(function (c) { c.put(e.request, copy); });
+      return res;
+    }).catch(function () { return caches.match(e.request); }));
+    return;
+  }
   e.respondWith(caches.match(e.request).then(function (hit) { return hit || fetch(e.request); }));
 });
 self.addEventListener('notificationclick', function (e) {

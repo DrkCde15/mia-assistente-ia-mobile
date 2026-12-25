@@ -1298,6 +1298,16 @@
     });
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(function () {});
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      // Ao abrir, pergunta ja se ha versao nova (com o HTML network-first,
+      // a proxima abertura usa-a logo; sem isto o cache antigo impera).
+      try { reg.update(); } catch (e) {}
+      var refreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (refreshing) return;
+        refreshing = true;
+        location.reload();
+      });
+    }).catch(function () {});
   }
 })();

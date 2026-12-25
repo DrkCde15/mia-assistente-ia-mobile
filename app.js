@@ -1069,9 +1069,67 @@
     if (open.length) hidePanel(open[open.length - 1]);
   });
 
+  // Dropdown de idioma desenhado pela app (o popup do <select> nativo
+  // ignora o tema em telas pequenas). O <select> oculto continua a ser a
+  // fonte do valor para o Guardar não mudar.
+  function syncLocaleDropdown() {
+    var val = $('cfgLocale') ? $('cfgLocale').value : locale();
+    var labels = { 'pt-PT': 'Português (pt-PT)', 'pt-BR': 'Brasil (pt-BR)' };
+    var txt = $('localeBtnText');
+    if (txt) txt.textContent = labels[val] || labels['pt-PT'];
+    document.querySelectorAll('#localeMenu [role="option"]').forEach(function (btn) {
+      var selected = btn.getAttribute('data-value') === val;
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      if (!btn.querySelector('.check-mark')) {
+        var mark = document.createElement('span');
+        mark.className = 'check-mark'; mark.setAttribute('aria-hidden', 'true'); mark.textContent = '✓';
+        btn.appendChild(mark);
+      }
+    });
+  }
+  function setLocaleDropdown(open) {
+    var menu = $('localeMenu'), btn = $('localeBtn');
+    if (!menu || !btn) return;
+    menu.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      var sel = menu.querySelector('[aria-selected="true"]') || menu.querySelector('button');
+      if (sel) { try { sel.focus({ preventScroll: true }); } catch (e) {} }
+    }
+  }
+  function initLocaleDropdown() {
+    var btn = $('localeBtn'), menu = $('localeMenu'), sel = $('cfgLocale');
+    if (!btn || !menu || !sel) return;
+    syncLocaleDropdown();
+    btn.addEventListener('click', function () { setLocaleDropdown(menu.hidden); });
+    menu.addEventListener('click', function (e) {
+      var opt = e.target.closest('[role="option"]');
+      if (!opt) return;
+      sel.value = opt.getAttribute('data-value');
+      syncLocaleDropdown();
+      setLocaleDropdown(false);
+      btn.focus();
+    });
+    menu.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { setLocaleDropdown(false); btn.focus(); }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        var opts = Array.prototype.slice.call(menu.querySelectorAll('[role="option"]'));
+        var i = opts.indexOf(document.activeElement);
+        var nx = e.key === 'ArrowDown' ? Math.min(opts.length - 1, i + 1) : Math.max(0, i - 1);
+        if (opts[nx]) opts[nx].focus();
+      }
+    });
+    document.addEventListener('click', function (e) {
+      if (!menu.hidden && !e.target.closest('#localeDropdown')) setLocaleDropdown(false);
+    });
+  }
+
   function openSettings() {
     $('cfgName').value = settings.name; $('cfgVoice').checked = !!settings.voice;
     $('cfgLocale').value = locale();
+    syncLocaleDropdown();
+    setLocaleDropdown(false);
     $('cfgNotify').checked = !!settings.notify;
     renderUsage();
     showPanel('settingsPanel');
@@ -1258,6 +1316,7 @@
   // ---------- Boot ----------
   applyName();
   initThemeToggle();
+  initLocaleDropdown();
   applyTokenReset();
   renderUsage();
   updateChipsVisibility();

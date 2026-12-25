@@ -124,12 +124,23 @@
         <span id="themeState" class="theme-state">Claro</span>
       </div>
       <label>Nome do assistente <input id="cfgName" type="text" maxlength="24"></label>
-      <label>Idioma
-        <select id="cfgLocale">
+      <div class="field">
+        <span class="field-label" id="localeLabel">Idioma</span>
+        <select id="cfgLocale" class="sr-only" aria-hidden="true" tabindex="-1">
           <option value="pt-PT">Português (pt-PT)</option>
           <option value="pt-BR">Brasil (pt-BR)</option>
         </select>
-      </label>
+        <div class="dropdown" id="localeDropdown">
+          <button type="button" id="localeBtn" class="dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="localeLabel localeBtnText">
+            <span id="localeBtnText">Português (pt-PT)</span>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="dropdown-menu" id="localeMenu" role="listbox" aria-labelledby="localeLabel" hidden>
+            <button type="button" role="option" aria-selected="true" data-value="pt-PT">Português (pt-PT)</button>
+            <button type="button" role="option" aria-selected="false" data-value="pt-BR">Brasil (pt-BR)</button>
+          </div>
+        </div>
+      </div>
       <label class="check"><input id="cfgVoice" type="checkbox"> Responder por voz</label>
       <label class="check"><input id="cfgNotify" type="checkbox"> Notificações de lembretes/timers</label>
       <fieldset class="usage-box">

@@ -717,7 +717,22 @@
         scheduleReminder(local.reminderDelayMs, local.reminderText, 'Lembrete: ');
       }
       if (local.action && local.action.type === 'open') {
-        try { window.open(local.action.url, '_blank'); } catch (e) {}
+        // Fase 1 (permissões): abrir links/apps só com o âmbito ligado E
+        // confirmação tua neste chat. Sem permissão, fica só a resposta.
+        if (permGranted('apps.open')) {
+          typing.remove();
+          var url = String(local.action.url || '');
+          confirmToolCard({
+            title: 'A Mia quer abrir isto:',
+            detail: url,
+            confirmLabel: 'Abrir'
+          }).then(function (ok) {
+            auditToolRun('open_url', 'apps.open', ok ? 'confirmed' : 'cancelled', url);
+            if (ok) { try { window.open(url, '_blank'); } catch (e) {} }
+          });
+        } else {
+          auditToolRun('open_url', 'apps.open', 'denied-scope', String(local.action.url || ''));
+        }
       }
       reply = local.reply;
       history.push({ role: 'user', content: text });
@@ -1096,12 +1111,72 @@
     });
   }
 
+  // ---------- Permissões da IA (Fase 1: âmbitos + confirmação) ----------
+  var permissions = load('mia_permissions_v1', { aiActions: false, 'apps.open': false, 'share.text': false });
+  function savePermissions() { save('mia_permissions_v1', permissions); }
+  function permGranted(scope) {
+    return !!(permissions.aiActions && permissions[scope]);
+  }
+  function auditToolRun(tool, scope, outcome, detail) {
+    try {
+      var runs = load('mia_tool_runs', []);
+      runs.push({ tool: tool, scope: scope, outcome: outcome, detail: detail ? String(detail).slice(0, 160) : '', at: Date.now() });
+      save('mia_tool_runs', runs.slice(-200));
+    } catch (e) {}
+  }
+  function syncPermControls() {
+    if ($('cfgAiActions')) $('cfgAiActions').checked = !!permissions.aiActions;
+    if ($('cfgPermAppsOpen')) $('cfgPermAppsOpen').checked = !!permissions['apps.open'];
+    if ($('cfgPermShare')) $('cfgPermShare').checked = !!permissions['share.text'];
+    var dis = !permissions.aiActions;
+    ['cfgPermAppsOpen', 'cfgPermShare'].forEach(function (id) {
+      var el = $(id); if (el) el.disabled = dis;
+    });
+  }
+  // Cartão de confirmação no chat: a IA propõe, o utilizador decide.
+  function confirmToolCard(opts) {
+    return new Promise(function (resolve) {
+      var row = document.createElement('div');
+      row.className = 'row bot tool-confirm-row';
+      var main = document.createElement('div');
+      main.className = 'msg-main tool-confirm';
+      main.setAttribute('role', 'group');
+      main.setAttribute('aria-label', 'Confirmar acção da Mia');
+      var title = document.createElement('p');
+      title.className = 'tool-confirm-title';
+      title.textContent = opts.title || 'A Mia quer fazer isto:';
+      var detail = document.createElement('p');
+      detail.className = 'tool-confirm-detail';
+      detail.textContent = opts.detail || '';
+      var actions = document.createElement('div');
+      actions.className = 'tool-confirm-actions';
+      var yes = document.createElement('button');
+      yes.type = 'button'; yes.className = 'primary btn-small'; yes.textContent = opts.confirmLabel || 'Confirmar';
+      var no = document.createElement('button');
+      no.type = 'button'; no.className = 'secondary btn-small'; no.textContent = 'Cancelar';
+      function done(v) {
+        yes.disabled = true; no.disabled = true;
+        main.classList.add(v ? 'tool-done-yes' : 'tool-done-no');
+        resolve(v);
+      }
+      yes.addEventListener('click', function () { done(true); });
+      no.addEventListener('click', function () { done(false); });
+      actions.appendChild(yes); actions.appendChild(no);
+      main.appendChild(title); main.appendChild(detail); main.appendChild(actions);
+      row.appendChild(main);
+      messagesEl.appendChild(row);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      try { yes.focus({ preventScroll: true }); } catch (e) {}
+    });
+  }
+
   function openSettings() {
     $('cfgName').value = settings.name; $('cfgVoice').checked = !!settings.voice;
     $('cfgLocale').value = locale();
     syncLocaleDropdown();
     setLocaleDropdown(false);
     $('cfgNotify').checked = !!settings.notify;
+    syncPermControls();
     renderUsage();
     showPanel('settingsPanel');
     renderMemoryList();
@@ -1166,6 +1241,10 @@
     // de provedor, ficam como estavam (CUSTOM_API em providers.js manda;
     // valores antigos gravados continuam a ser respeitados).
     settings.notify = $('cfgNotify').checked;
+    permissions.aiActions = !!($('cfgAiActions') && $('cfgAiActions').checked);
+    permissions['apps.open'] = !!(permissions.aiActions && $('cfgPermAppsOpen') && $('cfgPermAppsOpen').checked);
+    permissions['share.text'] = !!(permissions.aiActions && $('cfgPermShare') && $('cfgPermShare').checked);
+    savePermissions();
     persist();
     if (settings.notify && 'Notification' in window) {
       try { Notification.requestPermission(); } catch (e) {}

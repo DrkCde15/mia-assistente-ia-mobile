@@ -312,6 +312,16 @@ body {
 
 /* Erro identificado (não só cor: texto + borda) */
 .bubble.is-error { border-color: var(--danger-line); background: var(--danger-soft); color: var(--danger-fg); }
+.tool-confirm {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: 4px var(--radius-l) var(--radius-l) var(--radius-l);
+  padding: 12px 14px; max-width: 100%;
+}
+.tool-confirm-title { margin: 0 0 4px; font-size: 14.5px; font-weight: 650; color: var(--ink); }
+.tool-confirm-detail { margin: 0 0 10px; font-size: 14px; color: var(--ink-3); word-break: break-all; }
+.tool-confirm-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.tool-confirm.tool-done-no { opacity: .55; }
+.tool-confirm.tool-done-yes .tool-confirm-actions { display: none; }
 .row.bot .bubble.is-error { border-left: 3px solid var(--danger); }
 
 /* A escrever / a gerar: três bolinhas a pular em sequência enquanto a Mia pensa */

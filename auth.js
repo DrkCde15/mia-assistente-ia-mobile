@@ -132,7 +132,7 @@
     renderProfile();
     renderManage();
     setFormVisible(!session);
-    setAuthMode(account ? 'login' : 'register');
+    setAuthMode(account && !usingServer() ? 'login' : 'register');
     if (session) {
       var t = $('authTitle'); if (t) t.textContent = 'A tua conta';
     }

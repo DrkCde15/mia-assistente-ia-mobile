@@ -47,15 +47,22 @@
     if (window.MiaProviders && window.MiaProviders.resolveProvider) return window.MiaProviders.resolveProvider(settings);
     return { id: 'custom-api', label: 'API personalizada', endpoint: settings.endpoint, model: settings.model, apiKey: settings.apiKey, hasKey: !!settings.apiKey };
   }
+  function hasServerSession() {
+    try {
+      var s = JSON.parse(localStorage.getItem('mia_server_session') || 'null');
+      return !!(s && (s.accessToken || s.refreshToken));
+    } catch (e) { return false; }
+  }
   function provReady() {
     // Com servidor + sessão, quem responde é o proxy /ai/chat (sem endpoint
-    // nem chave no cliente). Sem sessão, vale a configuração directa antiga.
-    if (window.MiaAuth && window.MiaAuth.usingServer && window.MiaAuth.usingServer()) return true;
+    // nem chave no cliente). Sem sessão do servidor, vale a configuração
+    // directa antiga; sem nenhuma das duas, caem os comandos locais.
+    if (window.MiaAuth && window.MiaAuth.usingServer && window.MiaAuth.usingServer() && hasServerSession()) return true;
     var p = provider();
     return !!(p.endpoint && (p.hasKey || p.apiKey));
   }
   function useServerProxy() {
-    return !!(window.MiaAuth && window.MiaAuth.usingServer && window.MiaAuth.usingServer());
+    return !!(window.MiaAuth && window.MiaAuth.usingServer && window.MiaAuth.usingServer() && hasServerSession());
   }
 
   // ---------- Contador de tokens (Configurações → Uso da IA) ----------
@@ -549,7 +556,7 @@
   }
 
   function fallbackReply() {
-    var needsLogin = useServerProxy() && !(window.MiaAuth && window.MiaAuth.getSession && window.MiaAuth.getSession());
+    var needsLogin = !!(window.MiaAuth && window.MiaAuth.usingServer && window.MiaAuth.usingServer() && !hasServerSession());
     var tail = needsLogin
       ? 'Para perguntas livres, entra na tua conta (toca no perfil no topo da barra lateral) — com sessão, a IA responde. Os comandos locais acima funcionam sempre.'
       : 'Para perguntas livres, tempo e moeda, é preciso a ligação à IA estar ativa (é configurada por quem partilha a app). Os comandos locais acima funcionam sempre.';

@@ -9,6 +9,8 @@
      GET  /me                   (Bearer accessToken) -> perfil + uso de tokens
      POST /tokens/usage         {total} (Bearer) — regista consumo da IA
      POST /tokens/purchase      {packId} (Bearer) — compra manual (shop mock/produto pago)
+     POST /ai/chat              {messages,temperature?} (Bearer) — proxy da IA (SSE),
+                                regista o usage REAL na BD; sem MIA_AI_* devolve 503
    CORS: origens em MIA_ALLOWED_ORIGINS (lista separada por vírgula; '*' em dev).
    Segredos por env: MIA_JWT_SECRET (obrigatório em produção), GOOGLE_CLIENT_ID.
 */
@@ -19,6 +21,7 @@ const crypto = require('crypto');
 const store = require('./db');
 const auth = require('./auth');
 const harden = require('./harden');
+const aiProxy = require('./ai-proxy');
 const { logger, metrics } = require('./logger');
 
 const CFG = harden.resolveConfig();
@@ -233,6 +236,118 @@ function handlePurchase(req, res, body) {
   return sendJson(req, res, 200, { user: store.toPublicUser(updated), usage: usageView(updated), pack });
 }
 
+/* POST /ai/chat — proxy da IA (a chave vive só aqui). */
+async function handleAiChat(req, res, body) {
+  if (!aiProxy.aiConfigured()) {
+    return sendJson(req, res, 503, { error: 'IA ainda não configurada no servidor (MIA_AI_ENDPOINT/MIA_AI_MODEL).' });
+  }
+  const user = requireUser(req);
+  if (!user) return sendJson(req, res, 401, { error: 'Não autenticado.' });
+  const rl = store.rateLimit.hit('ai:' + user.id, 30, 60 * 1000);
+  if (!rl.allowed) return sendJson(req, res, 429, { error: 'Muitas mensagens por minuto. Espera um pouco.' });
+  const fresh = applyReset(user);
+  const lim = effectiveLimit(fresh);
+  if ((fresh.tokens_used || 0) >= lim) {
+    return sendJson(req, res, 402, { error: 'Limite de tokens atingido. Compra tokens para continuar.', usage: usageView(fresh) });
+  }
+  const messages = Array.isArray(body.messages) ? body.messages : null;
+  if (!messages || !messages.length) return sendJson(req, res, 400, { error: 'messages em falta.' });
+  const inputEstimate = aiProxy.estimateMessagesTokens(messages);
+
+  const ac = new AbortController();
+  const onAbort = () => { try { ac.abort(); } catch (e) {} };
+  req.on('close', onAbort);
+
+  let upstream;
+  try {
+    upstream = await aiProxy.callUpstream(
+      { messages, temperature: body.temperature },
+      ac.signal
+    );
+  } catch (e) {
+    req.off('close', onAbort);
+    if (e && e.name === 'AbortError') return;
+    logger.error('ai upstream falhou', { userId: user.id, error: String(e && e.message || e) });
+    return sendJson(req, res, 502, { error: 'Não consegui ligar à IA (servidor).' });
+  }
+
+  if (!upstream.ok) {
+    try { await upstream.body && upstream.body.cancel(); } catch (e) {}
+    req.off('close', onAbort);
+    return sendJson(req, res, 502, { error: 'O provedor de IA respondeu HTTP ' + upstream.status + '.' });
+  }
+
+  const ctype = (upstream.headers.get('content-type') || '').toLowerCase();
+  harden.applySecurityHeaders(res);
+  if (ctype.indexOf('application/json') !== -1 || !upstream.body) {
+    const data = await upstream.json().catch(() => null);
+    req.off('close', onAbort);
+    const usage = aiProxy.usageFromData(data);
+    const reply = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    const total = usage ? usage.total : inputEstimate + aiProxy.estimateTokens(reply || '');
+    const updated = store.users.recordAiUsage(user.id, aiProxy.aiConfig().model, usage ? usage.prompt : inputEstimate, usage ? usage.completion : aiProxy.estimateTokens(reply || ''), total);
+    if (updated.tokens_used >= effectiveLimit(updated) && !updated.exhausted_at) store.users.setExhaustedAt(user.id, Date.now());
+    store.audit.log(user.id, 'ai-proxy', 'ai.request', 'model=' + aiProxy.aiConfig().model + ' total=' + total + (usage ? '' : ' (estimado)'), clientIp(req));
+    const outUser = store.users.byId(user.id);
+    return sendJson(req, res, 200, { data, usage: usageView(outUser) });
+  }
+
+  // Streaming SSE: repassa bytes e observa usage/texto em paralelo.
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache',
+    'Connection': 'keep-alive',
+    'Access-Control-Allow-Origin': pickOrigin(req),
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Vary': 'Origin',
+    'X-Mia-Usage-Url': '/me'
+  });
+  let seenUsage = null;
+  let fullText = '';
+  const reader = upstream.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const text = decoder.decode(chunk.value, { stream: true });
+      buffer += text;
+      res.write(Buffer.from(text, 'utf8'));
+      let idx;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        if (!line || line.indexOf('data:') !== 0) continue;
+        const payload = line.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const json = JSON.parse(payload);
+          if (!seenUsage) seenUsage = aiProxy.usageFromData(json);
+          const delta = json && json.choices && json.choices[0] && json.choices[0].delta && json.choices[0].delta.content;
+          if (typeof delta === 'string') fullText += delta;
+        } catch (e) {}
+      }
+    }
+  } catch (e) {
+    if (e && e.name !== 'AbortError') logger.warn('ai stream interrompido', { userId: user.id, error: String(e && e.message || e) });
+  } finally {
+    try { reader.releaseLock(); } catch (e) {}
+    req.off('close', onAbort);
+  }
+  const total = seenUsage ? seenUsage.total : inputEstimate + aiProxy.estimateTokens(fullText);
+  const updated = store.users.recordAiUsage(
+    user.id, aiProxy.aiConfig().model,
+    seenUsage ? seenUsage.prompt : inputEstimate,
+    seenUsage ? seenUsage.completion : aiProxy.estimateTokens(fullText),
+    total
+  );
+  if (updated.tokens_used >= effectiveLimit(updated) && !updated.exhausted_at) store.users.setExhaustedAt(user.id, Date.now());
+  store.audit.log(user.id, 'ai-proxy', 'ai.request', 'model=' + aiProxy.aiConfig().model + ' total=' + total + (seenUsage ? '' : ' (estimado)'), clientIp(req));
+  try { res.end(); } catch (e) {}
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const route = req.method + ' ' + url.pathname;
@@ -257,7 +372,7 @@ const server = http.createServer(async (req, res) => {
       let disk = null;
       try { disk = Math.round((fs.statSync(store.DB_PATH).size || 0) / 1024); } catch (e) {}
       return sendJson(req, res, 200, {
-        ok: true, service: 'mia-server', google: !!GOOGLE_CLIENT_ID,
+        ok: true, service: 'mia-server', google: !!GOOGLE_CLIENT_ID, ai: aiProxy.aiConfigured(),
         schemaVersion: store.SCHEMA_VERSION, production: CFG.production,
         dbSizeKb: disk, metrics: metrics.snapshot()
       });
@@ -272,6 +387,7 @@ const server = http.createServer(async (req, res) => {
     if (route === 'POST /auth/logout') return handleAuthLogout(req, res, body);
     if (route === 'POST /tokens/usage') return handleUsage(req, res, body);
     if (route === 'POST /tokens/purchase') return handlePurchase(req, res, body);
+    if (route === 'POST /ai/chat') return handleAiChat(req, res, body);
     return sendJson(req, res, 404, { error: 'Não encontrado.' });
   } catch (e) {
     if (e && e.message === 'body-too-large') return sendJson(req, res, 413, { error: 'Pedido demasiado grande.' });

@@ -205,6 +205,32 @@
       }).catch(function () { return false; });
     });
   }
+  // Proxy da IA: chama POST /ai/chat no servidor (a chave nunca está aqui).
+  // fetchAiChat(payload, signal) -> Promise<Response SSE/JSON do servidor>
+  function fetchAiChat(payload, signal) {
+    if (!usingServer()) return Promise.reject(new Error('servidor nao configurado'));
+    return ensureAccessToken().then(function (token) {
+      if (!token) throw new Error('sem sessao no servidor');
+      return fetch(serverUrl() + '/ai/chat', {
+        method: 'POST',
+        signal: signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify(payload || {})
+      });
+    });
+  }
+  function refreshUsage() {
+    if (!usingServer()) return Promise.resolve(null);
+    return ensureAccessToken().then(function (token) {
+      if (!token) return null;
+      return fetch(serverUrl() + '/me', { headers: { Authorization: 'Bearer ' + token } })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) {
+          if (data && data.usage) emitUsage(data.usage);
+          return data;
+        }).catch(function () { return null; });
+    });
+  }
 
   function handleGoogleCredentialLocal(resp) {
     try {
@@ -330,6 +356,8 @@
     getAccount: function () { return account; },
     usingServer: usingServer,
     recordServerUsage: recordServerUsage,
+    fetchAiChat: fetchAiChat,
+    refreshUsage: refreshUsage,
     renderProfile: renderProfile
   };
 

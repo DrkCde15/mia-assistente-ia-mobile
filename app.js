@@ -48,7 +48,16 @@
     if (window.MiaProviders && window.MiaProviders.resolveProvider) return window.MiaProviders.resolveProvider(settings);
     return { id: 'custom-api', label: 'API personalizada', endpoint: settings.endpoint, model: settings.model, apiKey: settings.apiKey, hasKey: !!settings.apiKey };
   }
-  function provReady() { var p = provider(); return !!(p.endpoint && (p.hasKey || p.apiKey)); }
+  function provReady() {
+    // Com servidor + sessão, quem responde é o proxy /ai/chat (sem endpoint
+    // nem chave no cliente). Sem sessão, vale a configuração directa antiga.
+    if (window.MiaAuth && window.MiaAuth.usingServer && window.MiaAuth.usingServer()) return true;
+    var p = provider();
+    return !!(p.endpoint && (p.hasKey || p.apiKey));
+  }
+  function useServerProxy() {
+    return !!(window.MiaAuth && window.MiaAuth.usingServer && window.MiaAuth.usingServer());
+  }
 
   // ---------- Contador de tokens (Definições → Uso da IA) ----------
   var tokenUsage = load('mia_token_usage', { used: 0, purchased: 0, requests: 0, exhaustedAt: null, updatedAt: 0, resets: 0 });
@@ -93,8 +102,10 @@
       ? usage.total
       : Math.max(0, (inputTokens || 0) + (outputTokens || 0));
     if (window.MiaAuth && window.MiaAuth.usingServer && window.MiaAuth.usingServer()) {
-      if (total && window.MiaAuth.recordServerUsage) window.MiaAuth.recordServerUsage(total, 'api');
-      return; // contador mostrado vem do servidor (onServerUsage)
+      // Com proxy (/ai/chat) o servidor já contou: basta refrescar o contador.
+      // Sem proxy (chamada directa), regista o auto-report como antes.
+      if (window.MiaAuth.refreshUsage) window.MiaAuth.refreshUsage();
+      return;
     }
     if (!total) return;
     tokenUsage.used = (tokenUsage.used || 0) + total;
@@ -453,15 +464,31 @@
         };
       }
     }
-    var headers = { 'Content-Type': 'application/json' };
-    if (prov.apiKey) headers.Authorization = 'Bearer ' + prov.apiKey;
     var inputEstimate = estimateMessagesTokens(messages);
     var res;
     try {
-      res = await fetch(prov.endpoint, {
-        method: 'POST', signal: opts.signal, headers: headers,
-        body: JSON.stringify({ model: prov.model, temperature: 0.7, stream: true, messages: messages })
-      });
+      if (useServerProxy() && window.MiaAuth.fetchAiChat) {
+        // Proxy do servidor: sem endpoint/chave no cliente; o servidor conta.
+        res = await window.MiaAuth.fetchAiChat(
+          { messages: messages, temperature: 0.7 },
+          opts.signal
+        );
+        if (res.status === 402) {
+          var limData = null;
+          try { limData = await res.clone().json(); } catch (e) {}
+          if (limData && limData.usage && window.MiaApp && window.MiaApp.onServerUsage) window.MiaApp.onServerUsage(limData.usage);
+          var limErr = new Error('Limite de tokens atingido. Compra tokens para continuar.');
+          limErr.status = 402;
+          throw limErr;
+        }
+      } else {
+        var headers = { 'Content-Type': 'application/json' };
+        if (prov.apiKey) headers.Authorization = 'Bearer ' + prov.apiKey;
+        res = await fetch(prov.endpoint, {
+          method: 'POST', signal: opts.signal, headers: headers,
+          body: JSON.stringify({ model: prov.model, temperature: 0.7, stream: true, messages: messages })
+        });
+      }
     } catch (e) {
       if (isAbortError(e)) { var ae = new Error('abortado'); ae.name = 'AbortError'; ae.aborted = true; throw ae; }
       throw e;

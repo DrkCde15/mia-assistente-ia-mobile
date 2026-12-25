@@ -71,6 +71,15 @@ const users = {
       .run(total, now(), id);
     return users.byId(id);
   },
+  recordAiUsage(id, model, promptTokens, completionTokens, totalTokens) {
+    db.prepare('INSERT INTO ai_requests (user_id, model, prompt_tokens, completion_tokens, total_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, model || null, promptTokens || 0, completionTokens || 0, totalTokens || 0, now());
+    db.prepare('INSERT INTO usage_events (user_id, total_tokens, source, created_at) VALUES (?, ?, ?, ?)')
+      .run(id, totalTokens || 0, 'ai-proxy', now());
+    db.prepare('UPDATE users SET tokens_used = tokens_used + ?, updated_at = ? WHERE id = ?')
+      .run(totalTokens || 0, now(), id);
+    return users.byId(id);
+  },
   setExhaustedAt(id, ts) {
     db.prepare('UPDATE users SET exhausted_at = ?, updated_at = ? WHERE id = ?').run(ts, now(), id);
   },

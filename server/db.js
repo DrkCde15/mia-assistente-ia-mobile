@@ -54,10 +54,45 @@ const users = {
     if (patch.picture !== undefined) { fields.push('picture = ?'); vals.push(patch.picture); }
     if (patch.passwordHash !== undefined) { fields.push('password_hash = ?'); vals.push(patch.passwordHash); }
     if (patch.googleSub !== undefined) { fields.push('google_sub = ?'); vals.push(patch.googleSub); }
+    if (patch.emailVerified !== undefined) { fields.push('email_verified = ?'); vals.push(patch.emailVerified ? 1 : 0); }
+    if (patch.role !== undefined) { fields.push('role = ?'); vals.push(patch.role); }
     if (!fields.length) return users.byId(id);
     fields.push('updated_at = ?'); vals.push(now(), id);
     db.prepare('UPDATE users SET ' + fields.join(', ') + ' WHERE id = ?').run(...vals);
     return users.byId(id);
+  },
+  setVerifyToken(id, hash, expiresAt) {
+    db.prepare('UPDATE users SET email_verify_token_hash = ?, email_verify_expires_at = ?, updated_at = ? WHERE id = ?')
+      .run(hash, expiresAt, now(), id);
+  },
+  consumeVerifyToken(hash) {
+    const u = db.prepare('SELECT * FROM users WHERE email_verify_token_hash = ?').get(hash) || null;
+    if (!u) return null;
+    if (!u.email_verify_expires_at || u.email_verify_expires_at < now()) return null;
+    db.prepare('UPDATE users SET email_verified = 1, email_verify_token_hash = NULL, email_verify_expires_at = NULL, updated_at = ? WHERE id = ?')
+      .run(now(), u.id);
+    return users.byId(u.id);
+  },
+  setResetToken(id, hash, expiresAt) {
+    db.prepare('UPDATE users SET password_reset_token_hash = ?, password_reset_expires_at = ?, updated_at = ? WHERE id = ?')
+      .run(hash, expiresAt, now(), id);
+  },
+  consumeResetToken(hash, newPasswordHash) {
+    const u = db.prepare('SELECT * FROM users WHERE password_reset_token_hash = ?').get(hash) || null;
+    if (!u) return null;
+    if (!u.password_reset_expires_at || u.password_reset_expires_at < now()) return null;
+    db.prepare('UPDATE users SET password_hash = ?, password_reset_token_hash = NULL, password_reset_expires_at = NULL, updated_at = ? WHERE id = ?')
+      .run(newPasswordHash, now(), u.id);
+    return users.byId(u.id);
+  },
+  deleteById(id) {
+    db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  },
+  listAdmin(limit, offset) {
+    const total = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+    const rows = db.prepare('SELECT id, email, name, picture, provider, role, email_verified, tokens_used, tokens_purchased, exhausted_at, created_at, last_login_at FROM users ORDER BY id DESC LIMIT ? OFFSET ?')
+      .all(limit || 50, offset || 0);
+    return { total, rows };
   },
   addTokens(id, tokens) {
     db.prepare('UPDATE users SET tokens_purchased = tokens_purchased + ?, updated_at = ? WHERE id = ?')
@@ -150,6 +185,8 @@ function toPublicUser(u) {
     provider: u.provider,
     tokensPurchased: u.tokens_purchased,
     hasPassword: !!u.password_hash,
+    emailVerified: !!u.email_verified,
+    role: u.role || 'user',
     createdAt: u.created_at
   };
 }

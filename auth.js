@@ -74,6 +74,7 @@
       if (iconEl) iconEl.hidden = false;
     }
     if (logoutBtn) logoutBtn.hidden = !session;
+    renderManage();
   }
   function authError(msg) {
     var box = $('authError');
@@ -104,8 +105,25 @@
     var p = $('authPanel');
     if (p) p.hidden = true;
   }
+  function renderManage() {
+    var manage = $('accountManage');
+    if (!manage) return;
+    manage.hidden = !session;
+    var nameInput = $('profileNameInput'), picInput = $('profilePictureInput');
+    if (session) {
+      if (nameInput && document.activeElement !== nameInput) nameInput.value = session.name || '';
+      if (picInput && document.activeElement !== picInput) picInput.value = session.picture || '';
+    }
+    if (usingServer() && session) {
+      refreshUsage().then(function (data) {
+        var vline = $('emailVerifyLine');
+        if (vline && data && data.user) vline.hidden = !!data.user.emailVerified;
+      }).catch(function () {});
+    }
+  }
   function openAuth() {
     renderProfile();
+    renderManage();
     setFormVisible(!session);
     setAuthMode(account ? 'login' : 'register');
     if (session) {
@@ -150,12 +168,12 @@
     var host = window.MiaApp;
     if (host && host.addMessage) host.addMessage('Olá, ' + firstNameOf(session.name, session.email) + '. Conta iniciada.', 'bot');
   }
-  function httpJson(path, payload, token) {
+  function httpJson(path, payload, token, method) {
     var headers = { 'Content-Type': 'application/json' };
     if (token) headers.Authorization = 'Bearer ' + token;
     return fetch(serverUrl() + path, {
-      method: 'POST', headers: headers,
-      body: JSON.stringify(payload || {})
+      method: method || 'POST', headers: headers,
+      body: payload === undefined ? undefined : JSON.stringify(payload || {})
     }).then(function (res) {
       return res.text().then(function (text) {
         var data = null;
@@ -163,6 +181,12 @@
         if (!res.ok) throw (data && data.error) ? data.error : ('HTTP ' + res.status);
         return data;
       });
+    });
+  }
+  function authedJson(path, payload, method) {
+    return ensureAccessToken().then(function (token) {
+      if (!token) throw new Error('sem sessao no servidor');
+      return httpJson(path, payload, token, method);
     });
   }
   function serverAuth(path, payload) {
@@ -323,6 +347,131 @@
         finishLogin();
       }
     });
+    // --- Gestão de conta (etapas 3/5) ---
+    var profileForm = $('profileForm');
+    if (profileForm) profileForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var name = String(($('profileNameInput') && $('profileNameInput').value) || '').trim();
+      var picture = String(($('profilePictureInput') && $('profilePictureInput').value) || '').trim();
+      if (!name) { authError('Escreve o teu nome.'); return; }
+      if (usingServer()) {
+        authedJson('/me', { name: name, picture: picture }, 'PATCH').then(function (data) {
+          if (data && data.user) {
+            session.name = data.user.name; session.picture = data.user.picture;
+            save('mia_session', session);
+          }
+          renderProfile();
+          authError('');
+          var host = window.MiaApp;
+          if (host && host.addMessage) host.addMessage('Perfil guardado.', 'bot');
+        }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
+      } else if (account) {
+        account.name = name; account.picture = picture;
+        save('mia_account', account);
+        if (session) { session.name = name; session.picture = picture; save('mia_session', session); }
+        renderProfile();
+        authError('');
+      }
+    });
+    var resendBtn = $('resendVerifyBtn');
+    if (resendBtn) resendBtn.addEventListener('click', function () {
+      if (!usingServer()) { authError('Sem servidor, a confirmação por email não está disponível.'); return; }
+      authedJson('/auth/resend-verify', {}).then(function () {
+        authError('');
+        var host = window.MiaApp;
+        if (host && host.addMessage) host.addMessage('Email de confirmação enviado (se o servidor tiver email configurado).', 'bot');
+      }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
+    });
+    var forgotBtn = $('forgotBtn');
+    if (forgotBtn) forgotBtn.addEventListener('click', function () {
+      var email = session && session.email;
+      if (!email) { var em = $('authEmail'); email = em ? String(em.value || '').trim().toLowerCase() : ''; }
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { authError('Escreve o teu email acima e toca outra vez em "Esqueci a palavra-passe".'); return; }
+      if (!usingServer()) { authError('Sem servidor não há recuperação por email.'); return; }
+      httpJson('/auth/forgot', { email: email }).then(function () {
+        authError('Se existir uma conta com esse email, enviámos as instruções de reposição.');
+      }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
+    });
+    var passwordForm = $('passwordForm');
+    if (passwordForm) passwordForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var cur = String(($('currentPassword') && $('currentPassword').value) || '');
+      var nxt = String(($('newPassword') && $('newPassword').value) || '');
+      if (nxt.length < 6) { authError('A nova palavra-passe precisa de pelo menos 6 caracteres.'); return; }
+      if (usingServer()) {
+        authedJson('/me/password', { currentPassword: cur, newPassword: nxt }).then(function (data) {
+          applyServerSession(data);
+          authError('');
+          var host = window.MiaApp;
+          if (host && host.addMessage) host.addMessage('Palavra-passe mudada. As outras sessões foram terminadas.', 'bot');
+        }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
+      } else if (account) {
+        if (account.passHash !== hashPassword(cur)) { authError('Palavra-passe atual incorreta.'); return; }
+        account.passHash = hashPassword(nxt);
+        save('mia_account', account);
+        authError('');
+      }
+    });
+    var revokeBtn = $('revokeSessionsBtn');
+    if (revokeBtn) revokeBtn.addEventListener('click', function () {
+      if (!usingServer()) { authError('Sem servidor não há sessões remotas para terminar.'); return; }
+      if (!confirm('Terminar todas as sessões, incluindo este aparelho?')) return;
+      authedJson('/me/sessions/revoke-all', {}).then(function () {
+        serverSession = null; save('mia_server_session', null);
+        session = null; save('mia_session', null);
+        renderProfile();
+        closeAuth();
+      }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
+    });
+    var deleteBtn = $('deleteAccountBtn');
+    if (deleteBtn) deleteBtn.addEventListener('click', function () {
+      var pw = String(($('currentPassword') && $('currentPassword').value) || '');
+      if (!confirm('Apagar a tua conta e todos os dados? Esta ação não tem volta.')) return;
+      if (usingServer()) {
+        authedJson('/me', { confirm: 'APAGAR', password: pw }, 'DELETE').then(function () {
+          serverSession = null; save('mia_server_session', null);
+          session = null; save('mia_session', null);
+          renderProfile();
+          closeAuth();
+          var host = window.MiaApp;
+          if (host && host.addMessage) host.addMessage('Conta apagada.', 'bot');
+        }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
+      } else if (session) {
+        if (account && pw && account.passHash !== hashPassword(pw)) { authError('Palavra-passe incorreta.'); return; }
+        account = null; save('mia_account', null);
+        session = null; save('mia_session', null);
+        renderProfile();
+        closeAuth();
+      }
+    });
+
+    // Links de email: ?token=...&mode=verify|reset (página servida na mesma origem)
+    try {
+      var qs = new URLSearchParams(location.search);
+      var tok = qs.get('token'), mode = qs.get('mode');
+      var pathOnly = location.pathname + location.hash;
+      if (tok && mode === 'verify' && usingServer()) {
+        httpJson('/auth/verify', { token: tok }).then(function () {
+          history.replaceState({}, document.title, pathOnly);
+          openAuth();
+          authError('Email confirmado. Obrigado!');
+        }).catch(function (err) {
+          history.replaceState({}, document.title, pathOnly);
+          openAuth();
+          authError(String(err && err.message ? err.message : err));
+        });
+      } else if (tok && mode === 'reset' && usingServer()) {
+        var novo = prompt('Nova palavra-passe (mín. 6 caracteres):');
+        history.replaceState({}, document.title, pathOnly);
+        if (novo && novo.length >= 6) {
+          httpJson('/auth/reset', { token: tok, password: novo }).then(function (data) {
+            applyServerSession(data);
+            finishLogin();
+          }).catch(function (err) { openAuth(); authError(String(err && err.message ? err.message : err)); });
+        }
+      }
+    } catch (e) {}
+
     var googleBtn = $('googleSignInBtn');
     if (googleBtn) googleBtn.addEventListener('click', function () {
       var P = window.MiaProviders;

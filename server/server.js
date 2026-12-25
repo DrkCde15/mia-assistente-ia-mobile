@@ -22,6 +22,7 @@ const store = require('./db');
 const auth = require('./auth');
 const harden = require('./harden');
 const aiProxy = require('./ai-proxy');
+const { sendMail, mailConfigured } = require('./mailer');
 const { logger, metrics } = require('./logger');
 
 const CFG = harden.resolveConfig();
@@ -31,6 +32,7 @@ if (!CFG.jwtSecret) {
   logger.warn('MIA_JWT_SECRET não definido — segredo temporário de dev (tokens invalidam ao reiniciar). Define MIA_JWT_SECRET em produção.');
 }
 const SECRET = CFG.jwtSecret || crypto.randomBytes(32).toString('hex');
+// Padrão do AutoAssist: GOOGLE_CLIENT_ID/SECRET vivem no ambiente do servidor.
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const ALLOWED_ORIGINS = CFG.origins;
 const ACCESS_TTL = 15 * 60;                 // 15 min
@@ -125,6 +127,28 @@ function requireUser(req) {
   return user ? applyReset(user) : null;
 }
 
+function emailRequired() { return process.env.MIA_EMAIL_REQUIRED === '1'; }
+function newToken() { return crypto.randomBytes(32).toString('hex'); }
+function tokenHash(t) { return crypto.createHash('sha256').update(String(t)).digest('hex'); }
+async function sendVerifyEmail(user) {
+  const raw = newToken();
+  store.users.setVerifyToken(user.id, tokenHash(raw), Date.now() + 24 * 3600 * 1000);
+  const base = (process.env.MIA_PUBLIC_URL || '').replace(/\/+$/, '');
+  const link = base ? base + '/auth/verify?token=' + raw : ('(servidor sem MIA_PUBLIC_URL) token=' + raw);
+  const mail = await sendMail(user.email, 'Confirma o teu email na Mia',
+    'Olá ' + (user.name || '') + ',\n\nConfirma o teu email na Mia (válido 24h):\n' + link + '\n\nSe não foste tu, ignora este email.\n— Mia');
+  return { raw, mail };
+}
+async function sendResetEmail(user) {
+  const raw = newToken();
+  store.users.setResetToken(user.id, tokenHash(raw), Date.now() + 3600 * 1000);
+  const base = (process.env.MIA_PUBLIC_URL || '').replace(/\/+$/, '');
+  const link = base ? base + '/auth/reset?token=' + raw : ('(servidor sem MIA_PUBLIC_URL) token=' + raw);
+  const mail = await sendMail(user.email, 'Repõe a tua palavra-passe da Mia',
+    'Olá ' + (user.name || '') + ',\n\nPara repor a palavra-passe (válido 1h), abre:\n' + link + '\n\nSe não pediste isto, ignora — a tua palavra-passe fica igual.\n— Mia');
+  return { raw, mail };
+}
+
 // ---------- rotas ----------
 async function handleAuthRegister(req, res, body) {
   const rl = store.rateLimit.hit('reg:' + clientIp(req), 10, 3600 * 1000);
@@ -139,7 +163,11 @@ async function handleAuthRegister(req, res, body) {
   const user = store.users.create({
     name, email, passwordHash: auth.hashPassword(password), provider: 'local'
   });
-  return sendJson(req, res, 201, issueSession(user));
+  store.audit.log(user.id, 'auth', 'user.register', email, clientIp(req));
+  const v = await sendVerifyEmail(user);
+  const session = issueSession(user);
+  session.emailVerification = { required: emailRequired(), sent: !!(v.mail && v.mail.sent), via: v.mail && v.mail.via };
+  return sendJson(req, res, 201, session);
 }
 
 async function handleAuthLogin(req, res, body) {
@@ -151,6 +179,10 @@ async function handleAuthLogin(req, res, body) {
   if (!user || !user.password_hash || !auth.verifyPassword(password, user.password_hash)) {
     return sendJson(req, res, 401, { error: 'Email ou palavra-passe incorretos.' });
   }
+  if (emailRequired() && !user.email_verified) {
+    return sendJson(req, res, 403, { error: 'Confirma o teu email antes de entrar. Verifica a caixa de entrada (ou pede o reenvio).' });
+  }
+  store.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(Date.now(), user.id);
   return sendJson(req, res, 200, issueSession(applyReset(user)));
 }
 
@@ -172,9 +204,53 @@ async function handleAuthGoogle(req, res, body) {
     if (!user.google_sub) patch.googleSub = g.sub;
     if (g.picture && g.picture !== user.picture) patch.picture = g.picture;
     if (g.name && !user.name) patch.name = g.name;
+    // Email vindo do Google já verificado: marca como verificado (item 6/autoassist).
+    if (g.emailVerified && !user.email_verified) patch.emailVerified = true;
     if (Object.keys(patch).length) user = store.users.updateProfile(user.id, patch);
   }
+  store.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(Date.now(), user.id);
   return sendJson(req, res, 200, issueSession(applyReset(user)));
+}
+
+async function handleAuthVerify(req, res, body) {
+  const token = String(body.token || '');
+  if (!token) return sendJson(req, res, 400, { error: 'Falta o token.' });
+  const user = store.users.consumeVerifyToken(tokenHash(token));
+  if (!user) return sendJson(req, res, 400, { error: 'Link expirado ou inválido. Pede um novo nas Definições da conta.' });
+  store.audit.log(user.id, 'auth', 'email.verified', user.email, clientIp(req));
+  return sendJson(req, res, 200, { ok: true, user: store.toPublicUser(user) });
+}
+async function handleAuthResendVerify(req, res, body) {
+  const user = requireUser(req);
+  if (!user) return sendJson(req, res, 401, { error: 'Não autenticado.' });
+  if (user.email_verified) return sendJson(req, res, 200, { ok: true, alreadyVerified: true });
+  const v = await sendVerifyEmail(user);
+  return sendJson(req, res, 200, { ok: true, sent: !!(v.mail && v.mail.sent), via: v.mail && v.mail.via });
+}
+async function handleAuthForgot(req, res, body) {
+  const rl = store.rateLimit.hit('forgot:' + clientIp(req), 5, 3600 * 1000);
+  if (!rl.allowed) return sendJson(req, res, 429, { error: 'Muitas tentativas. Tenta mais tarde.' });
+  const email = String(body.email || '').trim().toLowerCase();
+  // Resposta sempre igual (não revelar se o email existe).
+  const generic = { ok: true, message: 'Se existir uma conta com esse email, enviámos as instruções.' };
+  const user = email ? store.users.byEmail(email) : null;
+  if (user && user.password_hash) {
+    await sendResetEmail(user);
+    store.audit.log(user.id, 'auth', 'password.reset.requested', email, clientIp(req));
+  }
+  return sendJson(req, res, 200, generic);
+}
+async function handleAuthReset(req, res, body) {
+  const token = String(body.token || '');
+  const password = String(body.password || '');
+  if (!token) return sendJson(req, res, 400, { error: 'Falta o token.' });
+  if (password.length < 6) return sendJson(req, res, 400, { error: 'A palavra-passe precisa de pelo menos 6 caracteres.' });
+  const user = store.users.consumeResetToken(tokenHash(token), auth.hashPassword(password));
+  if (!user) return sendJson(req, res, 400, { error: 'Link expirado ou inválido. Pede um novo em "Esqueci a palavra-passe".' });
+  // Segurança: reset revoga todas as sessões antigas.
+  store.sessions.revokeAllForUser(user.id);
+  store.audit.log(user.id, 'auth', 'password.reset.done', user.email, clientIp(req));
+  return sendJson(req, res, 200, issueSession(user));
 }
 
 async function handleAuthRefresh(req, res, body) {
@@ -196,6 +272,84 @@ function handleAuthLogout(req, res, body) {
   const token = String(body.refreshToken || '');
   if (token) store.sessions.revoke(auth.hashRefreshToken(token));
   return sendJson(req, res, 200, { ok: true });
+}
+
+async function handleMePatch(req, res, body) {
+  const user = requireUser(req);
+  if (!user) return sendJson(req, res, 401, { error: 'Não autenticado.' });
+  const patch = {};
+  if (body.name !== undefined) {
+    const name = String(body.name || '').trim();
+    if (!name || name.length > 80) return sendJson(req, res, 400, { error: 'Nome inválido.' });
+    patch.name = name;
+  }
+  if (body.picture !== undefined) {
+    const pic = String(body.picture || '');
+    if (pic && !/^https:\/\//i.test(pic)) return sendJson(req, res, 400, { error: 'Foto inválida (usa um URL https).' });
+    patch.picture = pic.slice(0, 2000);
+  }
+  const updated = Object.keys(patch).length ? store.users.updateProfile(user.id, patch) : user;
+  store.audit.log(user.id, 'account', 'profile.update', Object.keys(patch).join(','), clientIp(req));
+  return sendJson(req, res, 200, { user: store.toPublicUser(updated), usage: usageView(updated) });
+}
+async function handleMePassword(req, res, body) {
+  const user = requireUser(req);
+  if (!user) return sendJson(req, res, 401, { error: 'Não autenticado.' });
+  if (!user.password_hash) return sendJson(req, res, 400, { error: 'Esta conta entrou com Google; não tem palavra-passe local.' });
+  const current = String(body.currentPassword || '');
+  const next = String(body.newPassword || '');
+  if (!auth.verifyPassword(current, user.password_hash)) return sendJson(req, res, 401, { error: 'Palavra-passe atual incorreta.' });
+  if (next.length < 6) return sendJson(req, res, 400, { error: 'A nova palavra-passe precisa de pelo menos 6 caracteres.' });
+  store.users.updateProfile(user.id, { passwordHash: auth.hashPassword(next) });
+  store.sessions.revokeAllForUser(user.id); // as outras sessões caem; esta volta a entrar
+  store.audit.log(user.id, 'account', 'password.change', user.email, clientIp(req));
+  return sendJson(req, res, 200, issueSession(store.users.byId(user.id)));
+}
+async function handleMeSessionsRevokeAll(req, res) {
+  const user = requireUser(req);
+  if (!user) return sendJson(req, res, 401, { error: 'Não autenticado.' });
+  store.sessions.revokeAllForUser(user.id);
+  store.audit.log(user.id, 'account', 'sessions.revokeAll', user.email, clientIp(req));
+  return sendJson(req, res, 200, { ok: true });
+}
+async function handleMeDelete(req, res, body) {
+  const user = requireUser(req);
+  if (!user) return sendJson(req, res, 401, { error: 'Não autenticado.' });
+  if (String(body.confirm || '') !== 'APAGAR') {
+    return sendJson(req, res, 400, { error: 'Confirma com confirm="APAGAR" para apagar a conta.' });
+  }
+  // Contas com senha local exigem a senha atual.
+  if (user.password_hash && String(body.password || '')) {
+    if (!auth.verifyPassword(String(body.password), user.password_hash)) {
+      return sendJson(req, res, 401, { error: 'Palavra-passe incorreta.' });
+    }
+  } else if (user.password_hash && !body.password) {
+    return sendJson(req, res, 400, { error: 'Indica a tua palavra-passe para apagar a conta.' });
+  }
+  store.audit.log(user.id, 'account', 'user.delete', user.email, clientIp(req));
+  store.users.deleteById(user.id); // CASCADE apaga sessões, compras e uso
+  return sendJson(req, res, 200, { ok: true, deleted: true });
+}
+
+function requireAdmin(req) {
+  const user = requireUser(req);
+  if (!user) return null;
+  if (user.role !== 'admin') return null;
+  return user;
+}
+async function handleAdminUsers(req, res, url) {
+  const admin = requireAdmin(req);
+  if (!admin) return sendJson(req, res, admin === null && !requireUser(req) ? 401 : 403, { error: 'Só administradores.' });
+  const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 50));
+  const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+  const { total, rows } = store.users.listAdmin(limit, offset);
+  return sendJson(req, res, 200, { total, users: rows.map((u) => Object.assign({}, u, { email_verified: !!u.email_verified })) });
+}
+async function handleAdminMetrics(req, res) {
+  const admin = requireAdmin(req);
+  if (!admin) return sendJson(req, res, 403, { error: 'Só administradores.' });
+  const totals = store.db.prepare('SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM purchases) AS purchases, (SELECT COALESCE(SUM(total_tokens),0) FROM ai_requests) AS ai_tokens, (SELECT COUNT(*) FROM ai_requests) AS ai_requests').get();
+  return sendJson(req, res, 200, { totals, metrics: metrics.snapshot(), audit: store.audit.recent(20) });
 }
 
 function handleMe(req, res) {
@@ -378,16 +532,26 @@ const server = http.createServer(async (req, res) => {
       });
     }
     if (route === 'GET /me') return handleMe(req, res);
-    if (req.method !== 'POST') return sendJson(req, res, 404, { error: 'Não encontrado.' });
+    if (route === 'GET /admin/users') return handleAdminUsers(req, res, url);
+    if (route === 'GET /admin/metrics') return handleAdminMetrics(req, res);
+    if (req.method !== 'POST' && req.method !== 'PATCH' && req.method !== 'DELETE') return sendJson(req, res, 404, { error: 'Não encontrado.' });
     const body = await readBody(req);
     if (route === 'POST /auth/register') return handleAuthRegister(req, res, body);
     if (route === 'POST /auth/login') return handleAuthLogin(req, res, body);
     if (route === 'POST /auth/google') return handleAuthGoogle(req, res, body);
     if (route === 'POST /auth/refresh') return handleAuthRefresh(req, res, body);
     if (route === 'POST /auth/logout') return handleAuthLogout(req, res, body);
+    if (route === 'POST /auth/verify') return handleAuthVerify(req, res, body);
+    if (route === 'POST /auth/resend-verify') return handleAuthResendVerify(req, res, body);
+    if (route === 'POST /auth/forgot') return handleAuthForgot(req, res, body);
+    if (route === 'POST /auth/reset') return handleAuthReset(req, res, body);
     if (route === 'POST /tokens/usage') return handleUsage(req, res, body);
     if (route === 'POST /tokens/purchase') return handlePurchase(req, res, body);
     if (route === 'POST /ai/chat') return handleAiChat(req, res, body);
+    if (route === 'PATCH /me') return handleMePatch(req, res, body);
+    if (route === 'POST /me/password') return handleMePassword(req, res, body);
+    if (route === 'POST /me/sessions/revoke-all') return handleMeSessionsRevokeAll(req, res, body);
+    if (route === 'DELETE /me') return handleMeDelete(req, res, body);
     return sendJson(req, res, 404, { error: 'Não encontrado.' });
   } catch (e) {
     if (e && e.message === 'body-too-large') return sendJson(req, res, 413, { error: 'Pedido demasiado grande.' });

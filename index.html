@@ -142,6 +142,9 @@
     </div>
   </div>
 
+  <script>// Dev local (PWA na porta 8000): API na mesma máquina, porta 8080.
+// Em produção, servir a app e a API na mesma origem ou definir window.MIA_SERVER_URL no hosting.
+  if (location.port === '8000') window.MIA_SERVER_URL = location.protocol + '//' + location.hostname + ':8080';</script>
   <script src="markdown.js"></script>
   <script src="brain.js"></script>
   <script src="storage.js"></script>
@@ -149,7 +152,7 @@
   <div id="authPanel" class="panel" hidden>
     <div class="sheet auth-sheet" role="dialog" aria-modal="true" aria-labelledby="authTitle">
       <div class="sheet-head"><h2 id="authTitle">Entrar</h2><button id="closeAuth" class="icon-btn" aria-label="Fechar conta">×</button></div>
-      <p class="hint" id="authIntro">Conta guardada só neste aparelho, para personalizar a tua experiência. Não é um login no servidor: sem backend, não há sincronização entre dispositivos nem recuperação por email.</p>
+      <p class="hint" id="authIntro">A tua conta guarda as conversas e o uso de IA. Com o servidor da Mia ligado, a conta vive no servidor; sem servidor, fica só neste aparelho.</p>
       <p class="auth-error" id="authError" role="alert" hidden></p>
       <form id="authForm" novalidate>
         <label id="authNameWrap" hidden>Nome <input id="authName" type="text" placeholder="O teu nome" autocomplete="name"></label>
@@ -163,6 +166,22 @@
         Continuar com o Google
       </button>
       <p class="hint" id="authModeLine"><button type="button" id="authSwitch" class="auth-switch">Ainda não tens conta? Criar conta</button></p>
+      <section id="accountManage" hidden aria-label="Gerir conta">
+        <form id="profileForm" novalidate>
+          <label>Nome <input id="profileNameInput" type="text" autocomplete="name"></label>
+          <label>Foto (URL https, opcional) <input id="profilePictureInput" type="url" placeholder="https://…"></label>
+          <button type="submit" class="secondary">Guardar perfil</button>
+        </form>
+        <p class="hint" id="emailVerifyLine" hidden>Email ainda não confirmado. <button type="button" id="resendVerifyBtn" class="auth-switch">Reenviar confirmação</button></p>
+        <p class="hint" id="forgotLine"><button type="button" id="forgotBtn" class="auth-switch">Esqueci a palavra-passe</button></p>
+        <form id="passwordForm" novalidate>
+          <label>Palavra-passe atual <input id="currentPassword" type="password" autocomplete="current-password"></label>
+          <label>Nova palavra-passe <input id="newPassword" type="password" autocomplete="new-password" placeholder="mín. 6 caracteres"></label>
+          <button type="submit" class="secondary">Mudar palavra-passe</button>
+        </form>
+        <button type="button" id="revokeSessionsBtn" class="secondary">Terminar sessões noutros aparelhos</button>
+        <button type="button" id="deleteAccountBtn" class="danger">Apagar a minha conta</button>
+      </section>
       <button type="button" id="logoutBtn" class="danger" hidden>Sair da conta</button>
     </div>
   </div>

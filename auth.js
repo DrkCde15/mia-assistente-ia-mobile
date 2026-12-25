@@ -4,7 +4,7 @@
       utilizadores/sessões/tokens vivem na base de dados do servidor.
       Access token (15 min) + refresh rotativo em mia_server_session.
    2) Local (reserva, sem servidor): conta guardada só neste aparelho.
-      Palavra-passe com hash simples — NÃO é segurança real sem servidor.
+      Senha com hash simples — NÃO é segurança real sem servidor.
    Google: Google Identity Services no cliente + verificação no servidor
    quando há SERVER_URL; sem Client ID configurado, avisa em vez de fingir. */
 (function () {
@@ -105,14 +105,21 @@
     var p = $('authPanel');
     if (p) p.hidden = true;
   }
+  var pendingPicture = null; // data URL da foto escolhida (só entra ao Guardar perfil)
   function renderManage() {
     var manage = $('accountManage');
     if (!manage) return;
     manage.hidden = !session;
-    var nameInput = $('profileNameInput'), picInput = $('profilePictureInput');
+    var nameInput = $('profileNameInput');
     if (session) {
       if (nameInput && document.activeElement !== nameInput) nameInput.value = session.name || '';
-      if (picInput && document.activeElement !== picInput) picInput.value = session.picture || '';
+      var preview = $('profilePreview'), removeBtn = $('removePhotoBtn');
+      var current = pendingPicture || session.picture || '';
+      if (preview) {
+        if (current) { preview.src = current; preview.hidden = false; }
+        else preview.hidden = true;
+      }
+      if (removeBtn) removeBtn.hidden = !current;
     }
     if (usingServer() && session) {
       refreshUsage().then(function (data) {
@@ -316,7 +323,7 @@
       var pw = String((pwEl && pwEl.value) || '');
       var name = String((nameEl && nameEl.value) || '').trim();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { authError('Escreve um email válido.'); if (emailEl) emailEl.focus(); return; }
-      if (pw.length < 6) { authError('A palavra-passe precisa de pelo menos 6 caracteres.'); if (pwEl) pwEl.focus(); return; }
+      if (pw.length < 6) { authError('A senha precisa de pelo menos 6 caracteres.'); if (pwEl) pwEl.focus(); return; }
       if (usingServer()) {
         if (authMode === 'register') {
           if (!name) { authError('Escreve o teu nome.'); if (nameEl) nameEl.focus(); return; }
@@ -340,7 +347,7 @@
       } else {
         if (!account) { authError('Ainda não tens conta neste aparelho. Cria uma conta primeiro.'); setAuthMode('register'); return; }
         if (account.email !== email || account.passHash !== hashPassword(pw)) {
-          authError('Email ou palavra-passe incorretos.');
+          authError('Email ou senha incorretos.');
           return;
         }
         startLocalSession(account);
@@ -348,11 +355,39 @@
       }
     });
     // --- Gestão de conta (etapas 3/5) ---
+    var photoInput = $('profilePhotoInput');
+    if (photoInput) photoInput.addEventListener('change', function () {
+      var file = photoInput.files && photoInput.files[0];
+      photoInput.value = '';
+      if (!file) return;
+      var img = new Image();
+      var url = URL.createObjectURL(file);
+      img.onload = function () {
+        try {
+          var max = 256;
+          var scale = Math.min(1, max / Math.max(img.width, img.height));
+          var canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          pendingPicture = canvas.toDataURL('image/jpeg', 0.85);
+        } catch (e) { pendingPicture = null; }
+        URL.revokeObjectURL(url);
+        renderManage();
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); authError('Não consegui ler essa imagem.'); };
+      img.src = url;
+    });
+    var removePhotoBtn = $('removePhotoBtn');
+    if (removePhotoBtn) removePhotoBtn.addEventListener('click', function () {
+      pendingPicture = null;
+      renderManage();
+    });
     var profileForm = $('profileForm');
     if (profileForm) profileForm.addEventListener('submit', function (e) {
       e.preventDefault();
       var name = String(($('profileNameInput') && $('profileNameInput').value) || '').trim();
-      var picture = String(($('profilePictureInput') && $('profilePictureInput').value) || '').trim();
+      var picture = pendingPicture !== null ? pendingPicture : ((session && session.picture) || '');
       if (!name) { authError('Escreve o teu nome.'); return; }
       if (usingServer()) {
         authedJson('/me', { name: name, picture: picture }, 'PATCH').then(function (data) {
@@ -367,6 +402,7 @@
         }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
       } else if (account) {
         account.name = name; account.picture = picture;
+        pendingPicture = null;
         save('mia_account', account);
         if (session) { session.name = name; session.picture = picture; save('mia_session', session); }
         renderProfile();
@@ -386,7 +422,7 @@
     if (forgotBtn) forgotBtn.addEventListener('click', function () {
       var email = session && session.email;
       if (!email) { var em = $('authEmail'); email = em ? String(em.value || '').trim().toLowerCase() : ''; }
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { authError('Escreve o teu email acima e toca outra vez em "Esqueci a palavra-passe".'); return; }
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { authError('Escreve o teu email acima e toca outra vez em "Esqueci a senha".'); return; }
       if (!usingServer()) { authError('Sem servidor não há recuperação por email.'); return; }
       httpJson('/auth/forgot', { email: email }).then(function () {
         authError('Se existir uma conta com esse email, enviámos as instruções de reposição.');
@@ -397,16 +433,16 @@
       e.preventDefault();
       var cur = String(($('currentPassword') && $('currentPassword').value) || '');
       var nxt = String(($('newPassword') && $('newPassword').value) || '');
-      if (nxt.length < 6) { authError('A nova palavra-passe precisa de pelo menos 6 caracteres.'); return; }
+      if (nxt.length < 6) { authError('A nova senha precisa de pelo menos 6 caracteres.'); return; }
       if (usingServer()) {
         authedJson('/me/password', { currentPassword: cur, newPassword: nxt }).then(function (data) {
           applyServerSession(data);
           authError('');
           var host = window.MiaApp;
-          if (host && host.addMessage) host.addMessage('Palavra-passe mudada. As outras sessões foram terminadas.', 'bot');
+          if (host && host.addMessage) host.addMessage('Senha mudada. As outras sessões foram terminadas.', 'bot');
         }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
       } else if (account) {
-        if (account.passHash !== hashPassword(cur)) { authError('Palavra-passe atual incorreta.'); return; }
+        if (account.passHash !== hashPassword(cur)) { authError('Senha atual incorreta.'); return; }
         account.passHash = hashPassword(nxt);
         save('mia_account', account);
         authError('');
@@ -437,7 +473,7 @@
           if (host && host.addMessage) host.addMessage('Conta apagada.', 'bot');
         }).catch(function (err) { authError(String(err && err.message ? err.message : err)); });
       } else if (session) {
-        if (account && pw && account.passHash !== hashPassword(pw)) { authError('Palavra-passe incorreta.'); return; }
+        if (account && pw && account.passHash !== hashPassword(pw)) { authError('Senha incorreta.'); return; }
         account = null; save('mia_account', null);
         session = null; save('mia_session', null);
         renderProfile();
@@ -461,7 +497,7 @@
           authError(String(err && err.message ? err.message : err));
         });
       } else if (tok && mode === 'reset' && usingServer()) {
-        var novo = prompt('Nova palavra-passe (mín. 6 caracteres):');
+        var novo = prompt('Nova senha (mín. 6 caracteres):');
         history.replaceState({}, document.title, pathOnly);
         if (novo && novo.length >= 6) {
           httpJson('/auth/reset', { token: tok, password: novo }).then(function (data) {

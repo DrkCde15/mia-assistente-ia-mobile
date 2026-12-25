@@ -459,6 +459,28 @@ body {
 .auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--line-soft); }
 .google-btn { display: flex; align-items: center; justify-content: center; gap: 10px; }
 .auth-switch { background: none; border: 0; padding: 4px 2px; color: var(--accent-ink); font: inherit; font-weight: 650; cursor: pointer; min-height: 36px; }
+.account-manage { display: flex; flex-direction: column; gap: 22px; }
+.account-manage[hidden] { display: none; }
+.account-group { display: flex; flex-direction: column; gap: 10px; }
+.account-group-title {
+  margin: 0; font-size: 12px; font-weight: 700; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--faint);
+}
+.account-actions { gap: 8px; }
+.btn-small { min-height: 40px; padding: 7px 14px; font-size: 14px; align-self: flex-start; }
+.photo-row { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.photo-preview {
+  width: 56px; height: 56px; flex: none; border-radius: 50%; object-fit: cover;
+  border: 1px solid var(--line-soft); background: var(--surface-2);
+}
+.photo-preview[hidden] { display: none; }
+.photo-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.photo-pick {
+  display: inline-flex; align-items: center; min-height: 40px; padding: 7px 14px;
+  border: 1px solid var(--line); border-radius: var(--radius-m);
+  background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 650; cursor: pointer;
+}
+.photo-pick:hover { border-color: var(--ink-3); }
 .sheet input[type="text"], .sheet input[type="password"], .sheet input[type="url"], .sheet input[type="email"] {
   height: 50px; border-radius: var(--radius-m); border: 1px solid var(--line); padding: 0 13px;
   font: inherit; font-size: 16px; font-weight: 400; background: var(--bg); color: var(--ink); width: 100%;

@@ -1,6 +1,6 @@
 # Mia Server
 
-Backend da Mia: utilizadores (email/palavra-passe e Google), sessões JWT com refresh rotativo, e contador/compras de tokens — tudo numa base SQLite (`node:sqlite`, **zero dependências npm**; requer Node ≥ 22.5).
+Backend da Mia: utilizadores (email/senha e Google), sessões JWT com refresh rotativo, e contador/compras de tokens — tudo numa base SQLite (`node:sqlite`, **zero dependências npm**; requer Node ≥ 22.5).
 
 ## Correr
 

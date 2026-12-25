@@ -1,4 +1,4 @@
-var CACHE = 'mia-v31';
+var CACHE = 'mia-v33';
 var FILES = ['./', 'index.html', 'style.css', 'app.js', 'auth.js', 'brain.js', 'markdown.js', 'storage.js', 'providers.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }));

@@ -145,8 +145,8 @@ async function sendResetEmail(user) {
   store.users.setResetToken(user.id, tokenHash(raw), Date.now() + 3600 * 1000);
   const base = (process.env.MIA_PUBLIC_URL || '').replace(/\/+$/, '');
   const link = base ? base + '/auth/reset?token=' + raw : ('(servidor sem MIA_PUBLIC_URL) token=' + raw);
-  const mail = await sendMail(user.email, 'Repõe a tua palavra-passe da Mia',
-    'Olá ' + (user.name || '') + ',\n\nPara repor a palavra-passe (válido 1h), abre:\n' + link + '\n\nSe não pediste isto, ignora — a tua palavra-passe fica igual.\n— Mia');
+  const mail = await sendMail(user.email, 'Repõe a tua senha da Mia',
+    'Olá ' + (user.name || '') + ',\n\nPara repor a senha (válido 1h), abre:\n' + link + '\n\nSe não pediste isto, ignora — a tua senha fica igual.\n— Mia');
   return { raw, mail };
 }
 
@@ -159,7 +159,7 @@ async function handleAuthRegister(req, res, body) {
   const password = String(body.password || '');
   if (!name) return sendJson(req, res, 400, { error: 'Falta o nome.' });
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return sendJson(req, res, 400, { error: 'Email inválido.' });
-  if (password.length < 6) return sendJson(req, res, 400, { error: 'A palavra-passe precisa de pelo menos 6 caracteres.' });
+  if (password.length < 6) return sendJson(req, res, 400, { error: 'A senha precisa de pelo menos 6 caracteres.' });
   if (store.users.byEmail(email)) return sendJson(req, res, 409, { error: 'Já existe uma conta com este email. Entra em vez de criar outra.' });
   const user = store.users.create({
     name, email, passwordHash: auth.hashPassword(password), provider: 'local'
@@ -178,7 +178,7 @@ async function handleAuthLogin(req, res, body) {
   const password = String(body.password || '');
   const user = store.users.byEmail(email);
   if (!user || !user.password_hash || !auth.verifyPassword(password, user.password_hash)) {
-    return sendJson(req, res, 401, { error: 'Email ou palavra-passe incorretos.' });
+    return sendJson(req, res, 401, { error: 'Email ou senha incorretos.' });
   }
   if (emailRequired() && !user.email_verified) {
     return sendJson(req, res, 403, { error: 'Confirma o teu email antes de entrar. Verifica a caixa de entrada (ou pede o reenvio).' });
@@ -245,9 +245,9 @@ async function handleAuthReset(req, res, body) {
   const token = String(body.token || '');
   const password = String(body.password || '');
   if (!token) return sendJson(req, res, 400, { error: 'Falta o token.' });
-  if (password.length < 6) return sendJson(req, res, 400, { error: 'A palavra-passe precisa de pelo menos 6 caracteres.' });
+  if (password.length < 6) return sendJson(req, res, 400, { error: 'A senha precisa de pelo menos 6 caracteres.' });
   const user = store.users.consumeResetToken(tokenHash(token), auth.hashPassword(password));
-  if (!user) return sendJson(req, res, 400, { error: 'Link expirado ou inválido. Pede um novo em "Esqueci a palavra-passe".' });
+  if (!user) return sendJson(req, res, 400, { error: 'Link expirado ou inválido. Pede um novo em "Esqueci a senha".' });
   // Segurança: reset revoga todas as sessões antigas.
   store.sessions.revokeAllForUser(user.id);
   store.audit.log(user.id, 'auth', 'password.reset.done', user.email, clientIp(req));
@@ -286,8 +286,12 @@ async function handleMePatch(req, res, body) {
   }
   if (body.picture !== undefined) {
     const pic = String(body.picture || '');
-    if (pic && !/^https:\/\//i.test(pic)) return sendJson(req, res, 400, { error: 'Foto inválida (usa um URL https).' });
-    patch.picture = pic.slice(0, 2000);
+    // Aceita URL https (foto do Google/email) ou data URL de imagem do upload.
+    const isHttps = /^https:\/\//i.test(pic);
+    const isDataImage = /^data:image\/(png|jpe?g|webp);base64,/i.test(pic);
+    if (pic && !isHttps && !isDataImage) return sendJson(req, res, 400, { error: 'Foto inválida (envia uma imagem ou usa uma foto do Google).' });
+    if (pic.length > 200000) return sendJson(req, res, 400, { error: 'Foto demasiado grande.' });
+    patch.picture = pic;
   }
   const updated = Object.keys(patch).length ? store.users.updateProfile(user.id, patch) : user;
   store.audit.log(user.id, 'account', 'profile.update', Object.keys(patch).join(','), clientIp(req));
@@ -296,11 +300,11 @@ async function handleMePatch(req, res, body) {
 async function handleMePassword(req, res, body) {
   const user = requireUser(req);
   if (!user) return sendJson(req, res, 401, { error: 'Não autenticado.' });
-  if (!user.password_hash) return sendJson(req, res, 400, { error: 'Esta conta entrou com Google; não tem palavra-passe local.' });
+  if (!user.password_hash) return sendJson(req, res, 400, { error: 'Esta conta entrou com Google; não tem senha local.' });
   const current = String(body.currentPassword || '');
   const next = String(body.newPassword || '');
-  if (!auth.verifyPassword(current, user.password_hash)) return sendJson(req, res, 401, { error: 'Palavra-passe atual incorreta.' });
-  if (next.length < 6) return sendJson(req, res, 400, { error: 'A nova palavra-passe precisa de pelo menos 6 caracteres.' });
+  if (!auth.verifyPassword(current, user.password_hash)) return sendJson(req, res, 401, { error: 'Senha atual incorreta.' });
+  if (next.length < 6) return sendJson(req, res, 400, { error: 'A nova senha precisa de pelo menos 6 caracteres.' });
   store.users.updateProfile(user.id, { passwordHash: auth.hashPassword(next) });
   store.sessions.revokeAllForUser(user.id); // as outras sessões caem; esta volta a entrar
   store.audit.log(user.id, 'account', 'password.change', user.email, clientIp(req));
@@ -322,10 +326,10 @@ async function handleMeDelete(req, res, body) {
   // Contas com senha local exigem a senha atual.
   if (user.password_hash && String(body.password || '')) {
     if (!auth.verifyPassword(String(body.password), user.password_hash)) {
-      return sendJson(req, res, 401, { error: 'Palavra-passe incorreta.' });
+      return sendJson(req, res, 401, { error: 'Senha incorreta.' });
     }
   } else if (user.password_hash && !body.password) {
-    return sendJson(req, res, 400, { error: 'Indica a tua palavra-passe para apagar a conta.' });
+    return sendJson(req, res, 400, { error: 'Indica a tua senha para apagar a conta.' });
   }
   store.audit.log(user.id, 'account', 'user.delete', user.email, clientIp(req));
   store.users.deleteById(user.id); // CASCADE apaga sessões, compras e uso

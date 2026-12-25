@@ -14,19 +14,22 @@
 */
 'use strict';
 const http = require('http');
+const fs = require('fs');
 const crypto = require('crypto');
 const store = require('./db');
 const auth = require('./auth');
+const harden = require('./harden');
+const { logger, metrics } = require('./logger');
 
+const CFG = harden.resolveConfig();
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '0.0.0.0';
-const JWT_SECRET = process.env.MIA_JWT_SECRET || '';
-if (!JWT_SECRET) {
-  console.warn('[mia-server] AVISO: MIA_JWT_SECRET não definido — a usar segredo temporário de dev (tokens invalidam ao reiniciar). Define MIA_JWT_SECRET em produção.');
+if (!CFG.jwtSecret) {
+  logger.warn('MIA_JWT_SECRET não definido — segredo temporário de dev (tokens invalidam ao reiniciar). Define MIA_JWT_SECRET em produção.');
 }
-const SECRET = JWT_SECRET || crypto.randomBytes(32).toString('hex');
+const SECRET = CFG.jwtSecret || crypto.randomBytes(32).toString('hex');
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
-const ALLOWED_ORIGINS = (process.env.MIA_ALLOWED_ORIGINS || '*').split(',').map((s) => s.trim()).filter(Boolean);
+const ALLOWED_ORIGINS = CFG.origins;
 const ACCESS_TTL = 15 * 60;                 // 15 min
 const REFRESH_TTL_MS = 30 * 24 * 3600 * 1000; // 30 dias
 const TOKEN_LIMIT = 1000000;
@@ -47,6 +50,7 @@ function pickOrigin(req) {
 }
 function sendJson(req, res, status, obj) {
   const body = JSON.stringify(obj);
+  harden.applySecurityHeaders(res);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
@@ -232,8 +236,15 @@ function handlePurchase(req, res, body) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const route = req.method + ' ' + url.pathname;
+  const ip = harden.clientIp(req, CFG.trustProxy);
+  const globalRl = store.rateLimit.hit('global:' + ip, CFG.globalLimitPerMin, 60 * 1000);
+  metrics.recordRequest(route, globalRl.allowed ? 200 : 429);
   try {
+    if (!globalRl.allowed) {
+      return sendJson(req, res, 429, { error: 'Muitas pedidos. Tenta de novo dentro de um minuto.' });
+    }
     if (req.method === 'OPTIONS') {
+      harden.applySecurityHeaders(res);
       res.writeHead(204, {
         'Access-Control-Allow-Origin': pickOrigin(req),
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -243,7 +254,13 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
     if (route === 'GET /healthz') {
-      return sendJson(req, res, 200, { ok: true, service: 'mia-server', google: !!GOOGLE_CLIENT_ID });
+      let disk = null;
+      try { disk = Math.round((fs.statSync(store.DB_PATH).size || 0) / 1024); } catch (e) {}
+      return sendJson(req, res, 200, {
+        ok: true, service: 'mia-server', google: !!GOOGLE_CLIENT_ID,
+        schemaVersion: store.SCHEMA_VERSION, production: CFG.production,
+        dbSizeKb: disk, metrics: metrics.snapshot()
+      });
     }
     if (route === 'GET /me') return handleMe(req, res);
     if (req.method !== 'POST') return sendJson(req, res, 404, { error: 'Não encontrado.' });
@@ -259,14 +276,15 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     if (e && e.message === 'body-too-large') return sendJson(req, res, 413, { error: 'Pedido demasiado grande.' });
     if (e && e.message === 'bad-json') return sendJson(req, res, 400, { error: 'JSON inválido.' });
-    console.error('[mia-server]', e);
+    logger.error('erro interno', { route, error: String(e && e.message || e) });
     return sendJson(req, res, 500, { error: 'Erro interno do servidor.' });
   }
 });
 
+server.requestTimeout = CFG.requestTimeoutMs;
+server.headersTimeout = CFG.requestTimeoutMs;
+
 store.sessions.purgeExpired();
 server.listen(PORT, HOST, () => {
-  console.log('[mia-server] a correr em http://' + HOST + ':' + PORT + ' · BD: ' + store.DB_PATH);
-  console.log('[mia-server] origens CORS: ' + ALLOWED_ORIGINS.join(', '));
-  console.log('[mia-server] Google: ' + (GOOGLE_CLIENT_ID ? 'configurado' : 'não configurado (GOOGLE_CLIENT_ID vazio)'));
+  logger.info('servidor a correr', { host: HOST, port: PORT, db: store.DB_PATH, origins: ALLOWED_ORIGINS.join(', '), google: !!GOOGLE_CLIENT_ID, schemaVersion: store.SCHEMA_VERSION });
 });

@@ -23,57 +23,8 @@ db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 db.exec('PRAGMA busy_timeout = 5000;');
 
-db.exec(`
-CREATE TABLE IF NOT EXISTS users (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  name          TEXT NOT NULL DEFAULT '',
-  picture       TEXT NOT NULL DEFAULT '',
-  password_hash TEXT,
-  google_sub    TEXT UNIQUE,
-  provider      TEXT NOT NULL DEFAULT 'local',
-  tokens_purchased INTEGER NOT NULL DEFAULT 0,
-  tokens_used   INTEGER NOT NULL DEFAULT 0,
-  exhausted_at  INTEGER,
-  cycle_resets  INTEGER NOT NULL DEFAULT 0,
-  created_at    INTEGER NOT NULL,
-  updated_at    INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS refresh_tokens (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  token_hash  TEXT NOT NULL UNIQUE,
-  expires_at  INTEGER NOT NULL,
-  revoked     INTEGER NOT NULL DEFAULT 0,
-  created_at  INTEGER NOT NULL,
-  last_used_at INTEGER
-);
-CREATE INDEX IF NOT EXISTS idx_refresh_user ON refresh_tokens(user_id);
-CREATE TABLE IF NOT EXISTS purchases (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  pack_id    TEXT NOT NULL,
-  tokens     INTEGER NOT NULL,
-  provider   TEXT NOT NULL DEFAULT 'manual',
-  external_ref TEXT,
-  created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS usage_events (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  total_tokens INTEGER NOT NULL,
-  source     TEXT NOT NULL DEFAULT 'api',
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_usage_user ON usage_events(user_id, created_at);
-CREATE TABLE IF NOT EXISTS rate_limits (
-  bucket     TEXT NOT NULL,
-  window_key TEXT NOT NULL,
-  count      INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (bucket, window_key)
-);
-`);
-
+const migrations = require('./migrations');
+const SCHEMA_VERSION = migrations.applyMigrations(db, (m) => console.log(m));
 const now = () => Date.now();
 
 const users = {
@@ -194,4 +145,19 @@ function toPublicUser(u) {
   };
 }
 
-module.exports = { db, users, sessions, purchases, rateLimit, toPublicUser, DATA_DIR, DB_PATH };
+const audit = {
+  log(userId, actor, action, detail, ip) {
+    try {
+      db.prepare('INSERT INTO audit_log (user_id, actor, action, detail, ip, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(userId || null, actor || 'system', action, detail ? String(detail).slice(0, 500) : null, ip || null, Date.now());
+    } catch (e) { /* auditoria nunca derruba o pedido */ }
+  },
+  listForUser(userId, limit) {
+    return db.prepare('SELECT * FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit || 50);
+  },
+  recent(limit) {
+    return db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit || 50);
+  }
+};
+
+module.exports = { db, users, sessions, purchases, rateLimit, audit, toPublicUser, DATA_DIR, DB_PATH, SCHEMA_VERSION };

@@ -48,7 +48,7 @@
   // Google Sign-In (opcional): colar o Client ID OAuth da tua aplicação
   // Google (ex.: '123456.apps.googleusercontent.com'). Vazio = botão avisa
   // que ainda não está configurado (nada é simulado).
-  var GOOGLE_CLIENT_ID = '';
+  var GOOGLE_CLIENT_ID = '561509031286-alviuafcqeh427u5klqci2cfnn2238vr.apps.googleusercontent.com';
 
   // Servidor da Mia (server/): utilizadores, sessões e tokens no servidor.
   // Ex.: 'https://a-tua-api.com' (sem barra final). Vazio = conta local

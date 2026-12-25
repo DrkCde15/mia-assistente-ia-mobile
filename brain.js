@@ -142,7 +142,7 @@
       var fact = memSet[1].trim().replace(/\.$/, '');
       if (fact && ctx.memory.facts.indexOf(fact) === -1) ctx.memory.facts.push(fact);
       ctx.memoryDirty = true;
-      return { reply: 'Guardado na memória: "' + fact + '". Podes ver/apagar nas Definições → Memória.' };
+      return { reply: 'Guardado na memória: "' + fact + '". Podes ver/apagar nas Configurações → Memória.' };
     }
     if (/(esquece|apaga da memoria|remove da memoria)/.test(n)) {
       var del = raw.match(/(?:esquece|apaga da memoria|remove da memoria)\s+(?:que\s+)?(.+)$/i);
@@ -220,7 +220,7 @@
     if (/briefing|resumo do dia|bom dia.*agenda|o que tenho hoje/.test(n)) {
       var pend = ctx.tasks.filter(function (t) { return !t.done; });
       var linhasB = pend.length ? pend.map(function (t, i) { return (i + 1) + '. ' + t.text; }).join('\n') : '(sem tarefas pendentes)';
-      return { reply: 'Briefing de hoje (' + now.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' }) + '):\n• Tarefas pendentes (' + pend.length + '):\n' + linhasB + '\n• Para o tempo, pergunta "tempo em Lisboa" (requer chave/API de clima nas Definições).' };
+      return { reply: 'Briefing de hoje (' + now.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' }) + '):\n• Tarefas pendentes (' + pend.length + '):\n' + linhasB + '\n• Para o tempo, pergunta "tempo em Lisboa" (requer chave/API de clima nas Configurações).' };
     }
 
     // Adicionar tarefa / lembrete: "adiciona tarefa comprar pão", "lembra-me de ligar amanhã às 9h"
@@ -300,7 +300,7 @@
       return { reply: 'O meu nome é ' + nome + ' e sou o teu assistente de IA no telemóvel.' };
     }
     if (/ajuda|o que sabes fazer|comandos/.test(n)) {
-      return { reply: 'Consigo ajudar-te com:\n• "Que horas são?" / "Que dia é hoje?"\n• "Calcula 12 x 8" ou "15% de 250"\n• "Converte 5 km em milhas"\n• "Temporizador 5 minutos"\n• "Adiciona tarefa comprar pão" / "Mostra as minhas tarefas"\n• "Lembra-te que o meu nome é Júlio" / "O que lembras de mim?"\n• "Briefing" (resumo do dia)\n• "Conta-me uma piada" · "Pesquisa receitas de bolo"\n• Com chave nas Definições: perguntas livres, "tempo em Lisboa", "100 euros em dólares", traduzir e pesquisar com fontes.' };
+      return { reply: 'Consigo ajudar-te com:\n• "Que horas são?" / "Que dia é hoje?"\n• "Calcula 12 x 8" ou "15% de 250"\n• "Converte 5 km em milhas"\n• "Temporizador 5 minutos"\n• "Adiciona tarefa comprar pão" / "Mostra as minhas tarefas"\n• "Lembra-te que o meu nome é Júlio" / "O que lembras de mim?"\n• "Briefing" (resumo do dia)\n• "Conta-me uma piada" · "Pesquisa receitas de bolo"\n• Com chave nas Configurações: perguntas livres, "tempo em Lisboa", "100 euros em dólares", traduzir e pesquisar com fontes.' };
     }
     if (/obrigad/.test(n)) return { reply: 'De nada! Estou aqui se precisares.' };
     if (/(tchau|adeus|ate ja|ate logo)/.test(n)) return { reply: 'Até já! Fala comigo quando quiseres.' };

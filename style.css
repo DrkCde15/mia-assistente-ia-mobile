@@ -27,6 +27,48 @@
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+/* Tema escuro (alternado em Configurações; guarda-se neste aparelho) */
+:root[data-theme="dark"] {
+  --ink: #f2f4f7;
+  --ink-2: #eaecf0;
+  --ink-3: #d0d5dd;
+  --muted: #98a2b3;
+  --faint: #667085;
+  --bg: #101828;
+  --surface: #1d2939;
+  --surface-2: #283647;
+  --line: #475467;
+  --line-soft: #344054;
+  --accent: #84adff;
+  --accent-ink: #b2ccff;
+  --teal: #32d583;
+  --teal-soft: #052e22;
+  --danger: #f97066;
+  --danger-soft: #2a1410;
+  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, .55), 0 4px 16px rgba(0, 0, 0, .4);
+  --shadow-composer: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 16px rgba(0, 0, 0, .3);
+  color-scheme: dark;
+}
+.theme-row { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.theme-label { font-size: 14px; font-weight: 600; color: var(--ink-3); }
+.theme-state { font-size: 13.5px; color: var(--muted); }
+.theme-toggle {
+  position: relative; width: 64px; height: 36px; flex: none;
+  border-radius: var(--radius-pill); border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--ink-3); cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between; padding: 0 9px;
+}
+.theme-toggle .icon-sun, .theme-toggle .icon-moon { flex: none; }
+.theme-toggle .icon-moon { display: none; }
+.theme-toggle .theme-knob {
+  position: absolute; top: 3px; left: 3px; width: 28px; height: 28px;
+  border-radius: 50%; background: var(--surface);
+  border: 1px solid var(--line-soft); box-shadow: 0 1px 3px rgba(16, 24, 40, .25);
+  transition: transform .22s ease;
+}
+:root[data-theme="dark"] .theme-toggle .icon-sun { display: none; }
+:root[data-theme="dark"] .theme-toggle .icon-moon { display: block; }
+:root[data-theme="dark"] .theme-toggle .theme-knob { transform: translateX(28px); }
 html, body { height: 100%; }
 body {
   margin: 0; font-family: var(--font); color: var(--ink);
@@ -194,8 +236,12 @@ body {
 .avatar-mini {
   width: 28px; height: 28px; border-radius: 9px; flex: none; margin-top: 2px;
   display: grid; place-items: center; font-size: 13px; font-weight: 700;
-  background: var(--ink); color: #fff;
+  background: var(--ink); color: var(--bg);
 }
+:root[data-theme="dark"] .avatar-mini { background: var(--surface-2); color: var(--ink); border: 1px solid var(--line-soft); }
+:root[data-theme="dark"] .row.user .bubble { background: var(--surface-2); color: var(--ink); }
+:root[data-theme="dark"] .send-btn { background: var(--surface-2); color: var(--ink); }
+:root[data-theme="dark"] .send-btn:hover { background: var(--line-soft); }
 .msg-main { display: flex; flex-direction: column; min-width: 0; max-width: 82%; }
 .row.user .msg-main { align-items: flex-end; }
 .bubble {

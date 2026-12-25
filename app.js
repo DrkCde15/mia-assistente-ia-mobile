@@ -1,4 +1,4 @@
-/* UI da Mia — conversa, voz, definições (com contador de tokens), conversas/
+/* UI da Mia — conversa, voz, configurações (com contador de tokens), conversas/
    memória persistentes, API personalizada (providers.js), visão e notificações. */
 (function () {
   'use strict';
@@ -17,7 +17,7 @@
     {
       name: 'Mia', voice: true, locale: 'pt-PT', provider: 'custom',
       apiKey: '', model: '', endpoint: '',
-      proxyUrl: '', handsfree: false, ttsNeural: false, notify: false, weatherCity: ''
+      proxyUrl: '', handsfree: false, ttsNeural: false, notify: false, weatherCity: '', theme: ''
     },
     rawSettings
   );
@@ -59,7 +59,7 @@
     return !!(window.MiaAuth && window.MiaAuth.usingServer && window.MiaAuth.usingServer());
   }
 
-  // ---------- Contador de tokens (Definições → Uso da IA) ----------
+  // ---------- Contador de tokens (Configurações → Uso da IA) ----------
   var tokenUsage = load('mia_token_usage', { used: 0, purchased: 0, requests: 0, exhaustedAt: null, updatedAt: 0, resets: 0 });
   function tokenLimit() {
     var P = window.MiaProviders;
@@ -161,6 +161,36 @@
         note.textContent = 'Quando o limite for atingido, o contador repõe-se automaticamente passados 7 dias.';
       }
     }
+  }
+
+  // ---------- Tema claro/escuro (Configurações → sol/lua) ----------
+  function resolvedTheme() {
+    if (settings.theme === 'dark' || settings.theme === 'light') return settings.theme;
+    try {
+      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    } catch (e) { return 'light'; }
+  }
+  function applyTheme(theme) {
+    var t = theme === 'dark' ? 'dark' : 'light';
+    var root = document.documentElement;
+    if (t === 'dark') root.setAttribute('data-theme', 'dark');
+    else root.removeAttribute('data-theme');
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', t === 'dark' ? '#101828' : '#ffffff');
+    var btn = $('themeToggle'), state = $('themeState');
+    if (btn) btn.setAttribute('aria-checked', t === 'dark' ? 'true' : 'false');
+    if (state) state.textContent = t === 'dark' ? 'Escuro' : 'Claro';
+  }
+  function initThemeToggle() {
+    applyTheme(resolvedTheme());
+    var btn = $('themeToggle');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      var next = resolvedTheme() === 'dark' ? 'light' : 'dark';
+      settings.theme = next;
+      save('mia_settings', settings);
+      applyTheme(next);
+    });
   }
 
   function persist() {
@@ -579,7 +609,7 @@
     if (intent.type === 'weather') {
       var city = intent.city || settings.weatherCity || '';
       if (!city) {
-        return 'Para veres o tempo, diz-me a cidade: "tempo em Lisboa" (ou define a tua cidade nas Definições).';
+        return 'Para veres o tempo, diz-me a cidade: "tempo em Lisboa" (ou define a tua cidade nas Configurações).';
       }
       try {
         var w = await P.weather(city);
@@ -715,7 +745,7 @@
     if (provReady()) {
       applyTokenReset();
       if (tokensExhaustedServerOrLocal()) {
-        var limitMsg = 'Limite de tokens atingido. Para continuar a falar com a IA, compra tokens nas Definições (⚙ → Uso da IA → Comprar tokens). Os comandos locais de texto continuam a funcionar.';
+        var limitMsg = 'Limite de tokens atingido. Para continuar a falar com a IA, compra tokens nas Configurações (⚙ → Uso da IA → Comprar tokens). Os comandos locais de texto continuam a funcionar.';
         typing.remove();
         var xrow = addMessage(limitMsg, 'bot', { error: true });
         addActions(xrow, limitMsg, {});
@@ -1112,7 +1142,7 @@
       try { Notification.requestPermission(); } catch (e) {}
     }
     hidePanel('settingsPanel');
-    addMessage('Definições guardadas. Sou a ' + settings.name + '.', 'bot');
+    addMessage('Configurações guardadas. Sou a ' + settings.name + '.', 'bot');
   });
 
   function renderMemoryList() {
@@ -1139,7 +1169,7 @@
   if ($('closeMemory')) $('closeMemory').addEventListener('click', function () { hidePanel('memoryPanel'); });
   if ($('memoryPanel')) $('memoryPanel').addEventListener('click', function (e) { if (e.target === $('memoryPanel')) hidePanel('memoryPanel'); });
 
-  // ---------- Sidebar (conversas / nova / definições) ----------
+  // ---------- Sidebar (conversas / nova / configurações) ----------
   var appShell = $('appShell'), scrimEl = $('sidebarScrim'), sidebarBtnEl = $('sidebarBtn');
   function isSidebarOpenMobile() { return !!(appShell && appShell.classList.contains('sidebar-open')); }
   function setSidebarOpen(open) {
@@ -1175,13 +1205,9 @@
     closeSidebarMobile();
     openSettings();
   });
-  if ($('sidebarClearBtn')) $('sidebarClearBtn').addEventListener('click', function () {
-    if (!confirm('Apagar todas as conversas guardadas?')) return;
-    if (store) store.clearConversations().then(function () { newConversation(true); refreshConvList(); });
-  });
 
   $('wipeBtn').addEventListener('click', function () {
-    if (!confirm('Apagar tarefas, lembretes, conversas, memória e definições deste telemóvel?')) return;
+    if (!confirm('Apagar tarefas, lembretes, conversas, memória e configurações deste telemóvel?')) return;
     ['mia_settings', 'mia_tasks', 'mia_reminders', 'mia_convs_v1', 'mia_memory_v1', 'mia_token_usage', 'mia_account', 'mia_session'].forEach(function (k) {
       try { localStorage.removeItem(k); } catch (e) {}
     });
@@ -1231,6 +1257,7 @@
 
   // ---------- Boot ----------
   applyName();
+  initThemeToggle();
   applyTokenReset();
   renderUsage();
   updateChipsVisibility();
